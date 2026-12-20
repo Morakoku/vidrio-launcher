@@ -1,5 +1,7 @@
 # iosLauncherOnAndroid
 
+[![Android CI](https://github.com/Pathrinarayanan/IosLauncherAndroid/actions/workflows/android.yml/badge.svg)](https://github.com/Pathrinarayanan/IosLauncherAndroid/actions/workflows/android.yml)
+
 An Android home screen that feels like iOS 26 — **Liquid Glass** surfaces, springy icons, folders, an App Library, Spotlight-style search — written from scratch in Jetpack Compose.
 
 <p align="center"><img src="docs/demo.gif" width="300" alt="Demo: paging, search, app launch zoom"></p>
