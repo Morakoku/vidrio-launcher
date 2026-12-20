@@ -94,3 +94,7 @@ Performance notes: icons are masked to the iOS squircle once (no per-frame clipp
 ## Screenshots note
 
 The screenshots and demo use the author's own wallpaper; replace them with your own before publishing if you prefer.
+
+## License
+
+[MIT](LICENSE) © Pathri Narayanan
