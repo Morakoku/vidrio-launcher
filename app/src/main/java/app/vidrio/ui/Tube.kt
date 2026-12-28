@@ -36,6 +36,7 @@ import android.os.SystemClock
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.widget.FrameLayout
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -84,6 +85,8 @@ internal class TubePlayer(context: Context, val id: String, startMs: Long) : Mus
                 if (r.isForMainFrame) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, r.url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 return r.isForMainFrame
             }
+            /** Si a Android le falta memoria cierra el navegador interno; sin esto cerraría también el launcher. */
+            override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean { broken(); return true }
         }
         addJavascriptInterface(Ears(), "V")
         val page = context.assets.open("youtube.html").bufferedReader().use { it.readText() }
@@ -112,7 +115,14 @@ internal class TubePlayer(context: Context, val id: String, startMs: Long) : Mus
         @JavascriptInterface fun fail(code: Int) { web.post { if (!closed) { YouTube.failed += id to code; MusicState.wanted = false; CoverVideo.status = if (code == YouTube.NO_NETWORK) CoverVideo.OFFLINE else "YouTube no lo deja ver aquí" } } }
     }
 
-    private fun run(js: String) = web.evaluateJavascript(js, null)
+    private fun broken() {
+        if (closed) return
+        playing = false; moving = false
+        MusicState.wanted = false; CoverVideo.status = "El video se cerró por falta de memoria"
+        // Al volver a entrar se intenta otra vez.
+        YouTube.failed += id to YouTube.NO_NETWORK
+    }
+    private fun run(js: String) { if (!closed) web.evaluateJavascript(js, null) }
     override fun positionMs() = at + if (moving) SystemClock.elapsedRealtime() - readAt else 0
     override fun play() = run("go.play()")
     override fun pause() { at = positionMs(); moving = false; playing = false; run("go.pause()") }

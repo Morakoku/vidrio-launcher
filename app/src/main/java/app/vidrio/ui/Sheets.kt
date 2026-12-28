@@ -1,5 +1,25 @@
 package app.vidrio.ui
 
+import kotlin.math.roundToInt
+import app.vidrio.data.Play
+import app.vidrio.data.Moving
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -148,6 +168,22 @@ enum class Spot { Home, Dock, Drawer }
 /** Atajo que ofrece una aplicación. */
 class Quick(val label: String, val run: () -> Unit)
 
+/** Cuántos menús hay detrás: dice si se avanza o se vuelve. */
+private val Sheet.depth: Int get() = generateSequence(this) { it.parent }.take(9).count()
+
+/** Paso de un menú a otro: el alto se acomoda y lo nuevo llega del lado hacia el que se va. */
+private fun AnimatedContentTransitionScope<Sheet>.steps(kind: Play, ahead: Boolean): ContentTransform {
+    if (Motion.off || kind == Play.None) return fadeIn(snap()) togetherWith fadeOut(snap()) using SizeTransform(clip = false) { _, _ -> snap() }
+    val way = if (ahead) 1 else -1
+    val enter = fadeIn(Motion.swap(Motion.FAST)); val exit = fadeOut(Motion.swap(Motion.QUICK))
+    val a = Motion.amount.coerceAtMost(1.5f)
+    return when (kind) {
+        Play.Slide -> (enter + slideInHorizontally(Motion.move(Motion.MEDIUM)) { (it * .4f * way * a).roundToInt() }) togetherWith (exit + slideOutHorizontally(Motion.move(Motion.FAST)) { (-it * .25f * way * a).roundToInt() })
+        Play.Grow -> (enter + scaleIn(Motion.move(Motion.MEDIUM), 1f - .14f * way * a)) togetherWith (exit + scaleOut(Motion.move(Motion.FAST), 1f + .08f * way * a))
+        else -> enter togetherWith exit
+    } using SizeTransform(clip = false) { _, _ -> Motion.move(Motion.MEDIUM) }
+}
+
 /** A dónde vuelve cada menú; nulo si se cierra. */
 private val Sheet.parent: Sheet? get() = when (this) {
     Sheet.Home, Sheet.Dock, Sheet.Drawer, Sheet.Icons, Sheet.Music, Sheet.Gestures, Sheet.Backup, Sheet.Moves, Sheet.Widgets, Sheet.Lock, Sheet.Wall, Sheet.Find -> Sheet.Options
@@ -177,12 +213,13 @@ fun Sheets(
     // Se conserva la última hoja mientras baja, para que no se vacíe a mitad de camino.
     var last by remember { mutableStateOf<Sheet?>(null) }
     if (sheet != null) last = sheet
-    val open by animateFloatAsState(if (sheet != null) 1f else 0f, Motion.move(if (sheet != null) Motion.SLOW else Motion.MEDIUM), label = "hoja")
+    val kind = Prefs.play(if (last is Sheet.FolderOpen) Moving.Folder else Moving.Menu)
+    val open by animateFloatAsState(if (sheet != null) 1f else 0f, Motion.open(kind, if (sheet != null) Motion.SLOW else Motion.FAST, sheet != null), label = "hoja")
     BackHandler(sheet != null) { show(sheet?.parent) }
     if (sheet == null && open < .005f) return
-    val content = last ?: return
+    val shown = last ?: return
     // Estos dejan ver el inicio detrás, para notar el cambio al momento.
-    val live = content is Sheet.Widget || content in listOf(Sheet.Moves, Sheet.Home, Sheet.Icons, Sheet.Music, Sheet.Wall)
+    val live = shown is Sheet.Widget || shown in listOf(Sheet.Moves, Sheet.Home, Sheet.Icons, Sheet.Music, Sheet.Wall)
     // Con las ocultas protegidas, tampoco salen en las listas para elegir.
     val picks = remember(apps, Prefs.hidden, Prefs.hideLock) { if (Prefs.hideLock) apps.filter { it.key !in Prefs.hidden } else apps }
     val step = { i: Int -> Modifier.follow(i) { if (sheet == null) 1f else open } }
@@ -195,9 +232,20 @@ fun Sheets(
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val most = maxHeight * if (live) .56f else .88f
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = open }.background(if (live) Color.Transparent else Color(0x59000000)).clickable(null, null, enabled = sheet != null) { show(null) })
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = open.coerceIn(0f, 1f) }.background(if (live) Color.Transparent else Color(0x59000000)).clickable(null, null, enabled = sheet != null) { show(null) })
         Column(
-            Modifier.align(Alignment.BottomCenter).padding(start = 8.dp, end = 8.dp, bottom = 8.dp + bottom).graphicsLayer { translationY = pull.value + (1f - open) * (size.height + 60.dp.toPx()) }
+            Modifier.align(Alignment.BottomCenter).padding(start = 8.dp, end = 8.dp, bottom = 8.dp + bottom).graphicsLayer {
+                if (kind == Play.Slide || kind == Play.Bounce) translationY = pull.value + (1f - open) * (size.height + 60.dp.toPx())
+                else {
+                    // Crece desde el icono de la carpeta; un menú, desde abajo.
+                    val from = scene.tapped?.takeIf { shown is Sheet.FolderOpen && size.height > 0f && size.width > 0f }
+                    transformOrigin = if (from == null) TransformOrigin(.5f, 1f)
+                        else TransformOrigin((from.center.x / size.width).coerceIn(0f, 1f), ((from.center.y - (scene.size.height - size.height)) / size.height).coerceIn(-2f, 1f))
+                    play(kind, open, 0f)
+                    if (shown is Sheet.FolderOpen && kind == Play.Grow && !Motion.off) { scaleX = .25f + .75f * open; scaleY = scaleX }
+                    translationY = pull.value
+                }
+            }
                 .draggable(
                     rememberDraggableState { d -> scope.launch { pull.snapTo((pull.value + d).coerceAtLeast(0f)) } }, Orientation.Vertical, enabled = sheet != null,
                     onDragStopped = { v -> if (pull.value > far || v > 1400f) show(null) else pull.animateTo(0f, Motion.move(Motion.FAST)) },
@@ -208,7 +256,8 @@ fun Sheets(
                 .padding(16.dp, 8.dp, 16.dp, 16.dp),
         ) {
             Box(Modifier.align(Alignment.CenterHorizontally).size(36.dp, 4.dp).clip(CircleShape).background(Color(0x66FFFFFF)))
-            when (content) {
+            val turn = Prefs.play(Moving.Step)
+            AnimatedContent(shown, Modifier.fillMaxWidth(), transitionSpec = { steps(turn, targetState.depth >= initialState.depth) }, label = "menú") { content -> Column(Modifier.fillMaxWidth()) { when (content) {
                 Sheet.Options -> Options(scene, isHome, step, show, onMakeHome)
                 Sheet.Wall -> { Header("Fondo de pantalla", { show(Sheet.Options) }) { show(null) }; WallSettings(onWallpaper) }
                 is Sheet.Swipe -> { Header("Al deslizar hacia arriba") { show(null) }; SwipePicker(content.key, picks, host, show) }
@@ -283,7 +332,7 @@ fun Sheets(
                     }
                     AppGrid(picks, { it.key == if (content.dock) Prefs.dock.getOrNull(content.index) else content.key }) { onSlot(content, it); show(null) }
                 }
-            }
+            } } }
         }
     }
 }
@@ -474,12 +523,51 @@ private fun ColumnScope.MoveSettings(onReplay: () -> Unit) = Scroll {
         { Dial("Rebote", { Prefs.moves.bounce }, onReplay) { Prefs.saveMoves(Prefs.moves.copy(bounce = it)) } },
         { Dial("Intensidad", { Prefs.moves.amount / 1.5f }, onReplay) { Prefs.saveMoves(Prefs.moves.copy(amount = it * 1.5f)) } },
     ))
+    if (Motion.off && !Motion.reduced) Foot("Con la intensidad en cero no se mueve nada.")
+    Head("En cada parte")
+    Group(Modifier, buildList {
+        Moving.entries.forEach { m ->
+            add { Choice(m.title, m.kinds, Prefs.play(m), { it.title }, demo = { MoveDemo(m) }) { Prefs.savePlay(m, it); if (m == Moving.Entry) onReplay() } }
+            if (m == Moving.Entry) add { Choice("Al cambiar de página", PageStyle.entries, Prefs.pages, { it.title }) { Prefs.savePages(it) } }
+        }
+    })
     Spacer(12.dp)
-    Group(Modifier, listOf(
-        { Choice("Al cambiar de página", PageStyle.entries, Prefs.pages, { it.title }) { Prefs.savePages(it) } },
-        { Switch("Carátula viva", Prefs.livingCover) { Prefs.saveLivingCover(it) } },
-    ))
+    Group(Modifier, buildList {
+        add { Switch("Carátula viva", Prefs.livingCover) { Prefs.saveLivingCover(it) } }
+        if (Prefs.plays.isNotEmpty()) add { Option("Volver a las de fábrica", "") { Prefs.savePlays(emptyMap()) } }
+    })
     if (Motion.reduced) Foot("Tu celular tiene apagadas las animaciones. Se activan en sus ajustes de accesibilidad.")
+}
+
+/** Muestra de cómo se mueve una parte: corre al elegir y al tocarla. */
+@Composable
+private fun MoveDemo(m: Moving) {
+    val kind = Prefs.play(m)
+    var again by remember { mutableIntStateOf(0) }
+    val at = remember { Animatable(ENTRY_MS) }
+    LaunchedEffect(kind, again) { if (!Motion.off) { at.snapTo(0f); at.animateTo(ENTRY_MS, tween(Motion.ms(ENTRY_MS.toInt()), easing = LinearEasing)) } }
+    val several = m == Moving.Entry || m == Moving.Lock
+    val shape = RoundedCornerShape(if (m == Moving.Badge) 20.dp else 13.dp)
+    Row(
+        Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp).height(84.dp).clip(RoundedCornerShape(16.dp)).background(Color(0x26000000))
+            .semantics { contentDescription = "Repetir la muestra: ${m.title}" }.clickable(null, null) { again++ },
+        Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
+    ) {
+        if (m == Moving.Change) Swap(again + kind.ordinal, dy = 12, scale = .6f, base = Motion.VERY_SLOW) { Label("${it % 10}", 38.sp, weight = FontWeight.SemiBold) }
+        else repeat(if (several) 4 else 1) { i ->
+            val wide = m == Moving.Menu || m == Moving.Step || m == Moving.Folder || m == Moving.Find || m == Moving.Open || m == Moving.Unlock
+            Box(Modifier.graphicsLayer {
+                val t = at.value
+                when {
+                    m == Moving.Press -> pressed(kotlin.math.sin((t / 600f).coerceIn(0f, 1f) * Math.PI).toFloat())
+                    m == Moving.Step && kind == Play.Slide -> { val p = arrive(t, 0, kind); translationX = (1f - p) * 70.dp.toPx(); alpha = p }
+                    // Al desbloquear se va; después vuelve sola a su sitio.
+                    m == Moving.Unlock -> { val q = Motion.SmoothOut.transform((t / 500f).coerceIn(0f, 1f)).let { if (t >= ENTRY_MS) 0f else it }; alpha = 1f - q; if (kind == Play.Slide) translationY = -q * 40.dp.toPx() else if (kind == Play.Zoom) { scaleX = 1f + .3f * q; scaleY = scaleX } }
+                    else -> play(if (kind == Play.Reveal) Play.Grow else kind, arrive(t, i * 2, kind), 38f)
+                }
+            }.size(if (wide) 96.dp else if (m == Moving.Badge) 26.dp else 44.dp, if (wide) 56.dp else if (m == Moving.Badge) 26.dp else 44.dp).clip(shape).background(if (m == Moving.Badge) Color(0xFFE8443A) else Color.White))
+        }
+    }
 }
 
 @Composable

@@ -70,6 +70,7 @@ import app.vidrio.music.YouTube
 import kotlinx.coroutines.ensureActive
 import kotlin.coroutines.coroutineContext
 import app.vidrio.data.Phone
+import app.vidrio.data.Moving
 import app.vidrio.data.Prefs
 import app.vidrio.data.Where
 import app.vidrio.data.Show
@@ -150,13 +151,16 @@ fun Launcher(
     val first = if (Prefs.musicPage) 0 else 1
     val homes = Prefs.boards.size
     val pager = rememberPagerState((if (startPage == 2) homes + 1 else startPage) - first) { Prefs.boards.size + 2 - first }
-    remember { Undo.reset(); Homes.last = 0 }
+    remember { Undo.reset(); Homes.last = 0; true }
     var sheet by remember { mutableStateOf(startSheet) }
     var searching by remember { mutableStateOf(startSearch) }
     var query by remember { mutableStateOf("") }
     var where by remember { mutableStateOf(Where.Web) }
     var clean by remember { mutableStateOf(false) }
-    val open by animateFloatAsState(if (searching) 1f else 0f, Motion.move(if (searching) Motion.FAST else Motion.QUICK), label = "buscador")
+    val open by animateFloatAsState(if (searching) 1f else 0f, Motion.open(Prefs.play(Moving.Find), if (searching) Motion.MEDIUM else Motion.QUICK), label = "buscador")
+    // Al cerrarse conserva lo que mostraba hasta que termina de irse.
+    var asked by remember { mutableStateOf(query to where) }
+    if (searching) asked = query to where
     val veilOff by animateFloatAsState(if (clean) 1f else 0f, Motion.move(if (clean) Motion.QUICK else Motion.FAST), label = "limpio")
     scene.raw = { first + pager.currentPage + pager.currentPageOffsetFraction }
     // Entre las páginas del inicio ni la barra ni el fondo cambian: para ellos es una sola.
@@ -174,6 +178,7 @@ fun Launcher(
         if (apps.isEmpty()) return@LaunchedEffect
         // Se completa solo la primera vez o cuando se desinstaló algo que estaba puesto.
         val keys = apps.mapTo(HashSet()) { it.key }
+        Prefs.keepOnly { it in keys || Apps.unsure(it) }
         clean(keys)
         Prefs.dock.filterTo(keys, Apps::unsure)
         val want = minOf(Prefs.grid.dock, apps.size)
@@ -300,6 +305,7 @@ fun Launcher(
         closeSearch()
     }
     fun launchApp(a: AppInfo, r: Rect?) {
+        scene.tapped = r
         Folders.of(a.key)?.let { sheet = Sheet.FolderOpen(it.id); return }
         Prefs.used(a.key); host.launch(a, r) }
     /** Lo que hace deslizar hacia arriba sobre un icono; nulo si no tiene nada o si eso ya no está. */
@@ -439,10 +445,10 @@ fun Launcher(
                 .graphicsLayer { translationY = kotlin.math.abs(1f - scene.pos()).coerceAtMost(1f) * (140.dp.toPx() + nav.toPx()) },
         )
         // Encima de la barra, cerca del pulgar; la lupa sigue mandando lo escrito a internet.
-        if (searching) BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (searching || open > .01f) BoxWithConstraints(Modifier.fillMaxSize()) {
             FindPanel(
-                scene, seen, query, where, host, { where = it }, { t, w -> search(t, w) }, { a, r -> closeSearch(); launchApp(a, r) }, ::closeSearch,
-                Modifier.align(Alignment.BottomCenter).padding(start = 14.dp, end = 14.dp, bottom = keyboardUp + dockHeight + 10.dp).fillMaxWidth().graphicsLayer { alpha = scene.search(); translationY = (1f - scene.search()) * 24.dp.toPx() },
+                scene, seen, asked.first, asked.second, host, { where = it }, { t, w -> search(t, w) }, { a, r -> closeSearch(); launchApp(a, r) }, ::closeSearch,
+                Modifier.align(Alignment.BottomCenter).padding(start = 14.dp, end = 14.dp, bottom = keyboardUp + dockHeight + 10.dp).fillMaxWidth().graphicsLayer { transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 1f); play(Prefs.play(Moving.Find), scene.search(), 70f) },
                 (maxHeight - keyboardUp - dockHeight - status - 18.dp).coerceAtLeast(120.dp),
             )
         }

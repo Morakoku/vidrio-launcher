@@ -111,7 +111,7 @@ fun Dock(
         apps.forEachIndexed { i, app -> key(app.key) {
             val x by animateDpAsState(slot * i, if (drag.active) Motion.move(Motion.FAST) else snap(), label = "puesto")
             AppCell(
-                app, Modifier.offset(x, drop - Head).wrapContentHeight(Alignment.Top, unbounded = true).width(slot).appear(scene, 8 + i, 18f, .3f).graphicsLayer {
+                app, Modifier.offset(x, drop - Head).wrapContentHeight(Alignment.Top, unbounded = true).width(slot).appear(scene, 8 + i).graphicsLayer {
                     // Se van uno detrás de otro, empezando por el que está junto a la lupa.
                     val o = if (Motion.off) open() else (open() * 1.3f - (n - 1 - i) * .1f).coerceIn(0f, 1f)
                     alpha = (1f - o * 1.8f).coerceIn(0f, 1f)
@@ -124,13 +124,13 @@ fun Dock(
         val source = remember { MutableInteractionSource() }
         val press = pressAmount(source)
         Box(
-            Modifier.appear(scene, 12, 18f, .3f).layout { m, c ->
+            Modifier.appear(scene, 12).layout { m, c ->
                 val u = lerp(unit, Unit1, open().coerceIn(0f, 1f)).roundToPx()
                 val left = ((slot * n).toPx() + (slot.toPx() - u) / 2) * (1f - open())
                 val right = c.maxWidth - (slot.toPx() - u) / 2 * (1f - open())
                 val p = m.measure(Constraints.fixed((right - left).roundToInt().coerceAtLeast(u), u))
                 layout(c.maxWidth, Unit1.roundToPx()) { p.place(left.roundToInt(), (Unit1.roundToPx() - u) / 2) }
-            }.graphicsLayer { val s = 1f - .1f * press.value * (1f - open()); scaleX = s; scaleY = s }.drawBehind {
+            }.graphicsLayer { pressed(press.value * (1f - open())) }.drawBehind {
                 val r = size.height * (rounding + (.5f - rounding) * open().coerceIn(0f, 1f))
                 val seen = if (skin.dockBare) open().coerceIn(0f, 1f) else 1f
                 drawRoundRect(Frosted, alpha = seen, cornerRadius = CornerRadius(r))

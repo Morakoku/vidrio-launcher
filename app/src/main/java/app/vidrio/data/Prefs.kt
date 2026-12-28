@@ -18,7 +18,7 @@ val MOVES = listOf(
     "Sin animaciones" to Moves(1f, 0f, 0f),
 )
 
-enum class PageStyle(val title: String) { Slide("Deslizar"), Wave("Ola"), Depth("Profundidad"), Cube("Cubo"), Fade("Desvanecer") }
+enum class PageStyle(val title: String) { Slide("Deslizar"), Wave("Ola"), Depth("Profundidad"), Cube("Cubo"), Fade("Desvanecer"), Stack("Pila"), Turn("Abanico") }
 
 /** Cómo están puestas las cosas; es lo que se recupera al deshacer. */
 data class Layout(val boards: List<List<String>>, val dock: List<String>, val sizes: Map<String, TileSize>, val widgets: Map<String, Span>, val folders: List<Folder>, val grid: Grid, val blocks: List<String>, val stacks: Map<String, List<String>>, val swipes: Map<String, String>)
@@ -104,6 +104,9 @@ object Prefs {
     var eq by mutableStateOf(""); private set
     var moves by mutableStateOf(Moves()); private set
     var pages by mutableStateOf(PageStyle.Wave); private set
+    /** Solo lo que se cambió; lo demás va con lo de fábrica. */
+    var plays by mutableStateOf<Map<Moving, Play>>(emptyMap()); private set
+    fun play(m: Moving): Play = plays[m] ?: m.kinds[0]
     /** La carátula sin video se acerca y se aleja despacio. */
     var livingCover by mutableStateOf(true); private set
     /** Nulo: lo propio del estilo. */
@@ -181,9 +184,10 @@ object Prefs {
         badges = prefs.getBoolean("badges", true)
         eq = prefs.getString("eq", "").orEmpty()
         wallpaper = prefs.getLong("wallpaper", 0L)
-        moves = Moves(prefs.getFloat("m_s", 1f), prefs.getFloat("m_b", .3f), prefs.getFloat("m_a", 1f))
+        moves = Moves(prefs.getFloat("m_s", 1f).coerceIn(.5f, 2f), prefs.getFloat("m_b", .3f).coerceIn(0f, 1f), prefs.getFloat("m_a", 1f).coerceIn(0f, 1.5f))
         pages = PageStyle.entries.getOrElse(prefs.getInt("m_p", PageStyle.Wave.ordinal)) { PageStyle.Wave }
         livingCover = prefs.getBoolean("m_c", true)
+        plays = playsOf(pairs("m_k"))
         show = Show.entries.firstOrNull { it.name == prefs.getString("show", "") }
         lyricStyle = LyricStyle.entries.firstOrNull { it.name == prefs.getString("l_style", "") } ?: LyricStyle.BitChord
         lyricAlign = LyricAlign.entries.firstOrNull { it.name == prefs.getString("l_align", "") } ?: LyricAlign.Start
@@ -247,6 +251,13 @@ object Prefs {
     fun used(key: String) { uses = uses + (key to (uses[key] ?: 0) + 1); save("uses", uses.map { "${it.key}=${it.value}" })
         val k = "$key@${java.time.LocalTime.now().hour / 4}"; hours = hours + (k to (hours[k] ?: 0) + 1); own.edit().putString("hours", hours.entries.joinToString("|") { "${it.key}=${it.value}" }).apply()
     }
+    /** Olvida cuánto se usaba lo que ya no está instalado y le quita su sitio en la fila del bloqueo. */
+    fun keepOnly(here: (String) -> Boolean) {
+        val u = uses.filterKeys(here); val h = hours.filterKeys { here(it.substringBeforeLast('@')) }; val l = lockApps.filter(here)
+        if (u.size < uses.size) { uses = u; save("uses", u.map { "${it.key}=${it.value}" }) }
+        if (h.size < hours.size) { hours = h; own.edit().putString("hours", h.entries.joinToString("|") { "${it.key}=${it.value}" }).apply() }
+        if (l.size < lockApps.size) saveLockApps(l)
+    }
     fun saveSkin(v: String) { skin = v; prefs.edit().putString("skin", v).apply() }
     fun saveGrid(v: Grid) { grid = v; prefs.edit().putInt("g_c", v.columns).putInt("g_r", v.rows).putInt("g_d", v.drawer).putInt("g_b", v.dock).putFloat("g_s", v.size).apply() }
     fun saveBlocks(v: List<String>) { blocks = v; save("blocks", v) }
@@ -268,7 +279,7 @@ object Prefs {
         "dock" to 's', "home" to 's', "extra" to 's', "widgets" to 's', "locked" to 'b', "lock" to 'b', "lock_music" to 'b', "lock_notes" to 'b', "lock_tools" to 'b', "lock_look" to 's', "sizes" to 's', "skin" to 's', "eq" to 's', "blocks" to 's', "shape" to 's', "pack" to 's', "hidden" to 's', "acts" to 's', "folders" to 's', "city" to 's', "show" to 's', "l_style" to 's', "l_align" to 's', "player" to 's', "bar" to 's', "l_size" to 'f', "l_tint" to 'b', "volume" to 'b', "youtube" to 'b', "captions" to 'b', "tube_mini" to 'b', "tube_out" to 'b',
         "stacks" to 's', "swipes" to 's', "groups" to 's', "faces" to 's', "fixes" to 's', "hide_lock" to 'b', "find_apps" to 'b', "find_math" to 'b', "find" to 's', "lock_parts" to 's', "lock_apps" to 's', "lock_event" to 'b', "todos" to 's', "count_name" to 's', "count_day" to 's', "tinted" to 'b',
         "home_names" to 'b', "dock_names" to 'b', "badges" to 'b', "music_page" to 'b', "often" to 'b', "tabs" to 'b', "letters" to 'b', "m_c" to 'b',
-        "g_c" to 'i', "g_r" to 'i', "g_d" to 'i', "g_b" to 'i', "m_p" to 'i', "g_s" to 'f', "m_s" to 'f', "m_b" to 'f', "m_a" to 'f',
+        "m_k" to 's', "g_c" to 'i', "g_r" to 'i', "g_d" to 'i', "g_b" to 'i', "m_p" to 'i', "g_s" to 'f', "m_s" to 'f', "m_b" to 'f', "m_a" to 'f',
     )
     fun export(): String = Backup.write(prefs.all)
     /** Reemplaza la configuración por la del archivo; falso si no es una copia de este launcher. */
@@ -299,5 +310,7 @@ object Prefs {
     fun wallpaperChanged() { wallpaper = System.currentTimeMillis(); prefs.edit().putLong("wallpaper", wallpaper).apply() }
     fun saveMoves(v: Moves) { moves = v; prefs.edit().putFloat("m_s", v.speed).putFloat("m_b", v.bounce).putFloat("m_a", v.amount).apply() }
     fun savePages(v: PageStyle) { pages = v; prefs.edit().putInt("m_p", v.ordinal).apply() }
+    fun savePlay(m: Moving, v: Play) = savePlays(if (v == m.kinds[0]) plays - m else plays + (m to v))
+    fun savePlays(v: Map<Moving, Play>) { plays = v; save("m_k", v.map { "${it.key.name}=${it.value.name}" }) }
     fun saveLivingCover(v: Boolean) { livingCover = v; prefs.edit().putBoolean("m_c", v).apply() }
 }

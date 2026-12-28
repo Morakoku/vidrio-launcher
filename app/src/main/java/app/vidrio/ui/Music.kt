@@ -219,7 +219,7 @@ private fun Round(icon: Int, name: String, size: Dp, iconSize: Dp, onClick: () -
     val source = remember { MutableInteractionSource() }
     val press = pressAmount(source)
     // Los controles grandes van sueltos; los pequeños, sobre un círculo suave.
-    val back = Modifier.graphicsLayer { val s = 1f - press.value * .14f * Motion.amount.coerceAtMost(1.6f); scaleX = s; scaleY = s }.then(if (bare) Modifier else Modifier.clip(CircleShape).background(Frosted).border(.8.dp, Line, CircleShape))
+    val back = Modifier.graphicsLayer { pressed(press.value) }.then(if (bare) Modifier else Modifier.clip(CircleShape).background(Frosted).border(.8.dp, Line, CircleShape))
     Box(
         Modifier.size(maxOf(size, Touch)).semantics { contentDescription = name }.combinedClickable(source, null, onLongClick = onLong, onClick = {
             onClick()

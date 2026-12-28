@@ -1,5 +1,9 @@
 package app.vidrio.ui
 
+import app.vidrio.data.Play
+import app.vidrio.data.Moving
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
 import app.vidrio.data.timeInWords
 import app.vidrio.data.LockSkin
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -108,7 +112,9 @@ class LockActions(val unlock: () -> Unit, val camera: () -> Unit, val torch: () 
  * [secure]: hay que poner la huella o la clave. [dim]: pantalla siempre encendida, solo con la hora.
  */
 @Composable
-fun LockScreen(scene: Scene, apps: List<AppInfo>, active: Boolean, back: Int, torch: Boolean?, act: LockActions, sampleLyrics: List<LyricLine>? = null, secure: Boolean = false, dim: Boolean = false) {
+fun LockScreen(scene: Scene, installed: List<AppInfo>, active: Boolean, back: Int, torch: Boolean?, act: LockActions, sampleLyrics: List<LyricLine>? = null, secure: Boolean = false, dim: Boolean = false) {
+    // Las ocultas con protección no se asoman aquí: esto lo ve cualquiera.
+    val apps = remember(installed, Prefs.hidden, Prefs.hideLock) { if (Prefs.hideLock) installed.filter { it.key !in Prefs.hidden } else installed }
     if (dim) return AlwaysOn(apps, act.wake)
     val look = Prefs.lock
     val context = LocalContext.current
@@ -116,12 +122,14 @@ fun LockScreen(scene: Scene, apps: List<AppInfo>, active: Boolean, back: Int, to
     val scope = rememberCoroutineScope()
     val up = remember { Animatable(0f) }
     LaunchedEffect(back) { up.animateTo(0f, Motion.move(Motion.FAST)) }
+    // Solo si hay fotos que se turnan: si no, cada apagado rehacía el mismo fondo.
+    val turn = if (look.back == LockBack.Several && look.many > 0) Wallpaper.turn % look.many else 0
     val cover = MusicState.art.takeIf { look.back == LockBack.Cover }
-    LaunchedEffect(scene.size, Prefs.wallpaper, skin.melts, skin.gray, skin.veil, look.back, look.photoAt, look.manyAt, Wallpaper.turn, cover) {
+    LaunchedEffect(scene.size, Prefs.wallpaper, skin.melts, skin.gray, skin.veil, look.back, look.photoAt, look.manyAt, turn, cover) {
         if (scene.size.width > 0) scene.walls = withContext(Dispatchers.Default) {
             val w = scene.size.width; val h = scene.size.height
             when {
-                look.back == LockBack.Several && look.many > 0 && Wallpaper.has(context, Wallpaper.several(Wallpaper.turn % look.many)) -> Wallpaper.load(context, w, h, density.density, false, Wallpaper.several(Wallpaper.turn % look.many))
+                look.back == LockBack.Several && look.many > 0 && Wallpaper.has(context, Wallpaper.several(turn)) -> Wallpaper.load(context, w, h, density.density, false, Wallpaper.several(turn))
                 look.back == LockBack.Photo && Wallpaper.has(context, Wallpaper.LOCK) -> Wallpaper.load(context, w, h, density.density, false, Wallpaper.LOCK)
                 cover != null -> Wallpaper.load(context, w, h, density.density, true, photo = cover.asAndroidBitmap().software())
                 else -> Wallpaper.load(context, w, h, density.density, skin.melts, gray = skin.gray, veil = skin.veil)
@@ -135,6 +143,10 @@ fun LockScreen(scene: Scene, apps: List<AppInfo>, active: Boolean, back: Int, to
     val title = MusicState.title
     val artist = MusicState.artist
     val lyrics = rememberLyrics(sampleLyrics, Prefs.lockMusic)
+    // Al encender, cada pieza llega detrás de la otra.
+    val come = remember(active) { Animatable(if (active && !Motion.off && Prefs.play(Moving.Lock) != Play.None) 0f else ENTRY_MS) }
+    LaunchedEffect(come) { come.animateTo(ENTRY_MS, tween(Motion.ms(ENTRY_MS.toInt()), easing = LinearEasing)) }
+    fun Modifier.come(i: Int) = graphicsLayer { val k = Prefs.play(Moving.Lock); play(k, arrive(come.value, i, k), 40f) }
     fun open() { scope.launch { up.animateTo(-scene.size.height * .35f, Motion.move(Motion.QUICK)) }; act.unlock() }
     val far = with(density) { 110.dp.toPx() }
     val bottom = maxOf(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(), 14.dp)
@@ -157,17 +169,18 @@ fun LockScreen(scene: Scene, apps: List<AppInfo>, active: Boolean, back: Int, to
         val low = look.face == LockFace.Low
         Box(Modifier.align(if (low) Alignment.BottomCenter else Alignment.TopCenter).fillMaxWidth().height(if (low) 520.dp else 320.dp).background(Brush.verticalGradient(listOf(Color(0x66000000), Color.Transparent).let { if (low) it.reversed() else it })))
         Column(
-            Modifier.fillMaxSize().graphicsLayer { translationY = up.value; alpha = 1f - (-up.value / (size.height * .35f)).coerceIn(0f, 1f) }.padding(start = 20.dp, end = 20.dp, top = top + 44.dp, bottom = bottom),
+            Modifier.fillMaxSize().graphicsLayer { val q = (-up.value / (size.height * .35f)).coerceIn(0f, 1f); alpha = 1f - q
+                when (Prefs.play(Moving.Unlock)) { Play.Zoom -> { scaleX = 1f + .35f * q * Motion.amount; scaleY = scaleX }; Play.Fade -> Unit; else -> translationY = up.value } }.padding(start = 20.dp, end = 20.dp, top = top + 44.dp, bottom = bottom),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (low) { if (parts) LockParts(scene, apps, active, torch, act, Modifier.weight(1f)) else Spacer(Modifier.weight(1f)) }
-            LockClock(active, look, tint)
-            if (note.isNotEmpty()) Label(note, 17.sp, Modifier.padding(top = 6.dp).then(if (look.face.left) Modifier.fillMaxWidth() else Modifier), align = if (look.face.left) TextAlign.Start else TextAlign.Center, lines = 2, lineHeight = 22.sp, shadow = true)
-            if (Prefs.lockNotes) Notes(scene, apps, if (look.face.left) Modifier.align(Alignment.Start) else Modifier)
-            if (look.face == LockFace.Low) Spacer(Modifier.height(22.dp)) else if (parts) LockParts(scene, apps, active, torch, act, Modifier.padding(top = 14.dp, bottom = 10.dp).weight(1f)) else Spacer(Modifier.weight(1f))
+            if (low) { if (parts) LockParts(scene, apps, active, torch, act, Modifier.weight(1f).come(3)) else Spacer(Modifier.weight(1f)) }
+            Column(Modifier.fillMaxWidth().come(0), horizontalAlignment = Alignment.CenterHorizontally) { LockClock(active, look, tint) }
+            if (note.isNotEmpty()) Label(note, 17.sp, Modifier.come(1).padding(top = 6.dp).then(if (look.face.left) Modifier.fillMaxWidth() else Modifier), align = if (look.face.left) TextAlign.Start else TextAlign.Center, lines = 2, lineHeight = 22.sp, shadow = true)
+            if (Prefs.lockNotes) Notes(scene, apps, (if (look.face.left) Modifier.align(Alignment.Start) else Modifier).come(2))
+            if (look.face == LockFace.Low) Spacer(Modifier.height(22.dp)) else if (parts) LockParts(scene, apps, active, torch, act, Modifier.padding(top = 14.dp, bottom = 10.dp).weight(1f).come(3)) else Spacer(Modifier.weight(1f))
             if (Prefs.lockMusic && MusicState.hasAccess && title != null)
-                MusicCard(scene, lyrics, active, Modifier.fillMaxWidth().height(if (lyrics.isEmpty()) 170.dp else 250.dp).padding(bottom = 18.dp), { open() }, {}, act.access)
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                MusicCard(scene, lyrics, active, Modifier.come(5).fillMaxWidth().height(if (lyrics.isEmpty()) 170.dp else 250.dp).padding(bottom = 18.dp), { open() }, {}, act.access)
+            Row(Modifier.fillMaxWidth().come(7), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 Side(scene, look.left, apps, torch, act)
                 Box(Modifier.weight(1f).height(Touch).clickable(null, null, onClickLabel = "Desbloquear") { open() }, Alignment.Center) { Label(if (secure) "Huella o clave" else "Desliza hacia arriba", 15.sp, shadow = true) }
                 Side(scene, look.right, apps, torch, act)

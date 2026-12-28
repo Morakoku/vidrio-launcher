@@ -149,18 +149,18 @@ fun HomePage(
         SideEffect { with(density) { drag.row = row.toPx(); drag.unit = Unit1.toPx() } }
         blocks.forEachIndexed { i, b -> key(b) { when (b) {
             Block.Gap -> Box(Modifier.weight(1f))
-            Block.Clock -> Clock(Modifier.appear(scene, 0, 16f, 0f).padding(
+            Block.Clock -> Clock(active, Modifier.appear(scene, 0).padding(
                 start = if (skin.clock == ClockAt.Left) 8.dp else 20.dp, end = 20.dp, top = if (i == 0) (height * .04f).coerceIn(14.dp, 38.dp) else 0.dp, bottom = (height * .03f).coerceIn(14.dp, 26.dp),
             ))
             Block.Search -> Row(
-                Modifier.padding(bottom = 14.dp).fillMaxWidth().height(52.dp).appear(scene, 5, 16f, 0f).frost(scene, CircleShape, skin.dockTint).clickable(null, null, onClick = onSearch).padding(horizontal = 18.dp),
+                Modifier.padding(bottom = 14.dp).fillMaxWidth().height(52.dp).appear(scene, 5).frost(scene, CircleShape, skin.dockTint).clickable(null, null, onClick = onSearch).padding(horizontal = 18.dp),
                 Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
             ) { Icon(R.drawable.u_buscar, 22.dp); Label("Buscar en internet", 17.sp, weight = FontWeight.Normal) }
             Block.Music -> {
                 // Si no suena nada no se ve ni ocupa sitio: el fondo queda limpio.
                 val quiet = MusicState.hasAccess && MusicState.title == null
                 val tall by animateDpAsState(if (quiet) 0.dp else card + if (i < blocks.lastIndex) 18.dp else 4.dp, Motion.move(Motion.MEDIUM), label = "música")
-                Box(Modifier.fillMaxWidth().height(tall)) { if (!quiet) MusicCard(scene, lyrics, active, Modifier.padding(top = 4.dp, bottom = if (i < blocks.lastIndex) 14.dp else 0.dp).fillMaxSize().appear(scene, 6, 16f, 0f), onMusic, onHoldMusic, onAccess) }
+                Box(Modifier.fillMaxWidth().height(tall)) { if (!quiet) MusicCard(scene, lyrics, active, Modifier.padding(top = 4.dp, bottom = if (i < blocks.lastIndex) 14.dp else 0.dp).fillMaxSize().appear(scene, 6), onMusic, onHoldMusic, onAccess) }
             }
             Block.Icons -> {
             val tall by animateDpAsState(row * rows, if (drag.active) Motion.move(Motion.FAST) else snap(), label = "filas")
@@ -181,7 +181,7 @@ fun HomePage(
                         val ww by animateDpAsState(col * p.size.w - 5.dp, Motion.move(Motion.MEDIUM), label = "ancho")
                         val wh by animateDpAsState(row * p.size.h - 12.dp, Motion.move(Motion.MEDIUM), label = "alto")
                         Box(
-                            Modifier.offset(x + 2.5.dp, y).size(ww, wh).wave(scene, index + 1, p.col, homeColumns).appear(scene, 1 + p.row + p.col, 14f, .04f)
+                            Modifier.offset(x + 2.5.dp, y).size(ww, wh).wave(scene, index + 1, p.col, homeColumns).appear(scene, 1 + p.row + p.col)
                                 .semantics { onLongClick("Opciones") { onHoldApp(app); true } }.grip(app, grip).graphicsLayer { alpha = if (drag.hidden == app.key) .4f else 1f }.clip(RoundedCornerShape(22.dp)),
                         ) {
                             // El mismo widget no puede estar en dos páginas a la vez: mientras se lleva a otra, allá va su silueta.
@@ -189,7 +189,7 @@ fun HomePage(
                         }
                     } else {
                         val sharp by produceState<Glyph?>(null, app, p.size) { if (p.size == TileSize.Big.span) value = Apps.sharp(context, app) }
-                        AppCell(app, Modifier.offset(x, y - Head).width(col * p.size.w).ring(drag, app.key).wave(scene, index + 1, p.col, homeColumns).appear(scene, 1 + p.row + p.col, 14f, .22f), w, h, Prefs.names, sharp, onLong = { onHoldApp(app) }, grip = grip, swipe = swipe(app), onOpen = onApp)
+                        AppCell(app, Modifier.offset(x, y - Head).width(col * p.size.w).ring(drag, app.key).wave(scene, index + 1, p.col, homeColumns).appear(scene, 1 + p.row + p.col), w, h, Prefs.names, sharp, onLong = { onHoldApp(app) }, grip = grip, swipe = swipe(app), onOpen = onApp)
                     }
                 }
             }
@@ -262,15 +262,16 @@ private fun Control(icon: Int, name: String, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val press = pressAmount(source)
     Box(Modifier.size(46.dp).semantics { contentDescription = name }.clickable(source, null, onClick = onClick), Alignment.Center) {
-        Box(Modifier.graphicsLayer { val s = 1f - .16f * press.value; scaleX = s; scaleY = s }) { Swap(icon, scale = .5f) { Icon(it, 27.dp) } }
+        Box(Modifier.graphicsLayer { pressed(press.value) }) { Swap(icon, scale = .5f) { Icon(it, 27.dp) } }
     }
 }
 
 @Composable
-private fun Clock(modifier: Modifier) {
+private fun Clock(active: Boolean, modifier: Modifier) {
     val context = LocalContext.current
     var now by remember { mutableStateOf(LocalDateTime.now()) }
-    LaunchedEffect(Unit) { while (true) { now = LocalDateTime.now(); delay(60_000L - System.currentTimeMillis() % 60_000L + 20) } }
+    // Dormido el celular, la espera se detiene: al volver se mira la hora otra vez.
+    LaunchedEffect(active) { while (true) { now = LocalDateTime.now(); delay(60_000L - System.currentTimeMillis() % 60_000L + 20) } }
     LaunchedEffect(Prefs.city, now.hour, now.minute / 30) { Weather.refresh(Prefs.city) }
     val spanish = remember { Locale.forLanguageTag("es") }
     val face: @Composable () -> Unit = {

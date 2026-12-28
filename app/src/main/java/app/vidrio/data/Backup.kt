@@ -20,7 +20,7 @@ object Backup {
         val a = o.getJSONObject("ajustes")
         a.keys().asSequence().filter { it !in skip }.mapNotNull { k ->
             val s = a.getString(k); val v = s.drop(2)
-            if (types[k] != s.firstOrNull()) return@mapNotNull null
+            if (s.isEmpty() || types[k] != s[0]) return@mapNotNull null
             val x: Any? = when (s[0]) { 'b' -> v.toBooleanStrictOrNull(); 'i' -> v.toIntOrNull(); 'f' -> v.toFloatOrNull()?.takeIf { it.isFinite() }; else -> v }
             x?.let { k to it }
         }.toMap()

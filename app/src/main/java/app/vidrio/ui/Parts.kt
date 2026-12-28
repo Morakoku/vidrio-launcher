@@ -1,5 +1,12 @@
 package app.vidrio.ui
 
+import app.vidrio.data.Play
+import app.vidrio.data.Moving
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -16,7 +23,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -132,8 +138,18 @@ fun Icon(res: Int, size: Dp, modifier: Modifier = Modifier, tint: Color = Color.
 /** De 0 a 1 mientras el dedo está encima: baja directo y vuelve con rebote. */
 @Composable
 fun pressAmount(source: MutableInteractionSource): State<Float> {
-    val down by source.collectIsPressedAsState()
-    return animateFloatAsState(if (down) 1f else 0f, if (down) Motion.move(Motion.QUICK) else Motion.release(), label = "toque")
+    val p = remember(source) { Animatable(0f) }
+    LaunchedEffect(source) {
+        source.interactions.filterIsInstance<PressInteraction>().collectLatest { i ->
+            if (i is PressInteraction.Press) p.animateTo(1f, Motion.move(Motion.QUICK))
+            else {
+                // Un toque muy rápido soltaba antes de verse: primero termina de bajar.
+                if (i is PressInteraction.Release && p.value < .9f) p.animateTo(1f, Motion.move(Motion.QUICK / 2))
+                p.animateTo(0f, Motion.release())
+            }
+        }
+    }
+    return p.asState()
 }
 
 /** Relleno y línea fina de todas las piezas de vidrio opaco. */
@@ -215,8 +231,8 @@ fun AppCell(
         Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally,
     ) {
         Box(Modifier.onGloballyPositioned { at[0] = it }.graphicsLayer {
-            val s = 1f - .1f * press.value * Motion.amount.coerceAtMost(1.6f) * (1f - lifted) + .1f * lifted
-            scaleX = s; scaleY = s
+            pressed(press.value * (1f - lifted))
+            scaleX += .1f * lifted; scaleY += .1f * lifted
         }) { Swap(app, scale = .4f, base = Motion.VERY_SLOW) { AppTile(it, w, h, minOf(w, h, Unit1), if (it == app && big != null) big else it.glyph, bare) }
             Twin(app)
             Badge(count, Modifier.align(Alignment.TopEnd).offset(skin.badgeOut, -skin.badgeOut * 1.2f))
@@ -251,10 +267,11 @@ private fun Badge(count: Int, modifier: Modifier) {
     // Conserva el último número mientras se encoge.
     var last by remember { mutableIntStateOf(count) }
     if (count > 0) last = count
-    val p by animateFloatAsState(if (count > 0) 1f else 0f, if (count > 0) Motion.pop(Motion.MEDIUM) else Motion.move(Motion.QUICK), label = "globo")
+    val kind = Prefs.play(Moving.Badge)
+    val p by animateFloatAsState(if (count > 0) 1f else 0f, if (count > 0) Motion.open(kind, Motion.MEDIUM) else Motion.open(kind, Motion.QUICK, false), label = "globo")
     if (p <= .01f) return
     Box(
-        modifier.clearAndSetSemantics { }.graphicsLayer { scaleX = p; scaleY = p }.defaultMinSize(20.dp, 20.dp).clip(CircleShape).background(Color(0xFFE8443A)).padding(horizontal = 5.dp),
+        modifier.clearAndSetSemantics { }.graphicsLayer { if (kind == Play.Bounce) { scaleX = p; scaleY = p } else play(kind, p, 18f) }.defaultMinSize(20.dp, 20.dp).clip(CircleShape).background(Color(0xFFE8443A)).padding(horizontal = 5.dp),
         Alignment.Center,
     ) { Swap(last, dy = 6, base = Motion.MEDIUM) { Label(if (it > 99) "99+" else it.toString(), 11.sp, weight = FontWeight.SemiBold) } }
 }

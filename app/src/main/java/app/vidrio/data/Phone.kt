@@ -76,9 +76,10 @@ object Phone {
     fun hasCopied(c: Context) = runCatching { c.getSystemService(ClipboardManager::class.java).primaryClipDescription?.hasMimeType("text/*") }.getOrNull() == true
     fun copied(c: Context): String = runCatching { c.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(c)?.toString() }.getOrNull().orEmpty().trim()
 
-    fun rings(c: Context) = c.getSystemService(AudioManager::class.java).ringerMode == AudioManager.RINGER_MODE_NORMAL
+    /** Uno de los RINGER_MODE de Android: con sonido, en vibrar o en silencio. */
+    fun rings(c: Context): Int = c.getSystemService(AudioManager::class.java).ringerMode
     /** Entre sonar y vibrar. El silencio total Android no lo deja sin otro permiso. */
-    fun ring(c: Context): Boolean { runCatching { c.getSystemService(AudioManager::class.java).ringerMode = if (rings(c)) AudioManager.RINGER_MODE_VIBRATE else AudioManager.RINGER_MODE_NORMAL }; return rings(c) }
+    fun ring(c: Context): Int { runCatching { c.getSystemService(AudioManager::class.java).ringerMode = if (rings(c) == AudioManager.RINGER_MODE_NORMAL) AudioManager.RINGER_MODE_VIBRATE else AudioManager.RINGER_MODE_NORMAL }; return rings(c) }
 
     fun alarm(c: Context): Long? = c.getSystemService(AlarmManager::class.java).nextAlarmClock?.triggerTime?.takeIf { it > System.currentTimeMillis() }
 

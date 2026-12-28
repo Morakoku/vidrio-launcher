@@ -219,12 +219,12 @@ private fun Today(scene: Scene, go: (Boolean) -> Unit) {
     val context = LocalContext.current
     val event by produceState<app.vidrio.data.Event?>(null, Phone.asked) { value = Phone.event(context) }
     val power = remember { Phone.power(context) }
-    LaunchedEffect(Prefs.city) { if (Weather.now == null) Weather.refresh(Prefs.city) }
+    LaunchedEffect(Prefs.city) { if (Weather.now == null || Weather.of.isNotEmpty() && Weather.of != Prefs.city) Weather.refresh(Prefs.city) }
     val sky = Weather.now?.takeIf { Prefs.city.isNotEmpty() }
     if (event == null && power == null && sky == null) return
     Plate(scene) {
         event?.let { e -> Line({ go(Phone.calendar(context, e.begin)) }) { Icon(R.drawable.u_recent, 20.dp); Label(e.title, 16.sp, Modifier.weight(1f), FontWeight.Normal); Label(Phone.moment(context, e.begin), 15.sp, color = Dim) } }
-        Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp), Arrangement.SpaceBetween) {
+        if (sky != null || power != null) Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp), Arrangement.SpaceBetween) {
             if (sky != null) Label("${sky.degrees}°  ${sky.sky}", 16.sp, Modifier.weight(1f), FontWeight.Normal)
             power?.let { Label("Batería ${it.level} %" + if (it.charging) ", cargando" else "", 16.sp, weight = FontWeight.Normal) }
         }

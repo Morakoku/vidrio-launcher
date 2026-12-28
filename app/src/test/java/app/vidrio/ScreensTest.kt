@@ -1028,4 +1028,112 @@ val v = rule.activity.window.decorView
         t.installed(c).forEach { t.remove(c, it.first) }; assertEquals(emptyList<Any>(), t.installed(c))
     }
     @Test fun ajustesDeIconos() { fresh(); show(sheet = Sheet.Icons); shot("88-iconos"); rule.onNodeWithText("Abrir un tema de Infinix").performScrollTo(); tap("Abrir un tema de Infinix"); assertEquals(listOf("tema"), opened) }
+
+    // Errores encontrados en la revisión de la 0.18.0: cada uno con lo que lo delata.
+    @Test fun bloqueoNoMuestraLasOcultas() {
+        Prefs.saveLockMusic(false); Prefs.saveHidden(listOf("Correo", "Videos", "Mapas").map(::key)); Prefs.saveHideLock(true)
+        lockAll(app.vidrio.data.LockPart.Apps); Prefs.saveLock(app.vidrio.data.LockLook(left = key("Mapas"))); lockScreen()
+        rule.onNodeWithContentDescription("Mensajes: 34").assertExists()
+        rule.onNodeWithContentDescription("Correo: 128").assertDoesNotExist(); rule.onNodeWithContentDescription("Mapas").assertDoesNotExist(); rule.onNodeWithText("Videos").assertDoesNotExist()
+        // Sin protección siguen saliendo: solo se quitaron de la lista.
+        Prefs.saveHideLock(false); rest(400); rule.onNodeWithContentDescription("Correo: 128").assertExists()
+    }
+    @Test fun horaALaVistaNoMuestraLasOcultas() {
+        Prefs.saveHidden(listOf(key("Correo"))); Prefs.saveHideLock(true); lockScreen(dim = true)
+        rule.onNodeWithContentDescription("Mensajes: 34").assertExists(); rule.onNodeWithContentDescription("Correo: 128").assertDoesNotExist()
+    }
+    @Test fun soloLaCitaNoDejaUnRenglonVacio() {
+        grant(android.Manifest.permission.READ_CALENDAR); org.robolectric.shadows.ShadowContentResolver.registerProviderInternal("com.android.calendar", Fake())
+        Prefs.saveFind(listOf("Today", "Where", "-Recent", "-Apps")); show(search = true); rest(900)
+        org.junit.Assert.assertNull(app.vidrio.data.Phone.power(rule.activity))
+        val below = rule.onAllNodesWithText("YouTube").onFirst().fetchSemanticsNode().boundsInRoot.top - rule.onNodeWithText("Entregar pedido").fetchSemanticsNode().boundsInRoot.bottom
+        val dp = below / rule.activity.resources.displayMetrics.density
+        org.junit.Assert.assertTrue("quedan $dp dp", dp < 25f)
+    }
+    @Test fun barraConUnaCopiaApagadaCambiaLaQueSeToca() {
+        val f = app.vidrio.data.Apps::class.java.getDeclaredField("silent").apply { isAccessible = true }
+        try {
+            f.set(null, setOf(10L))
+            Prefs.saveDock(listOf(key("Teléfono"), "copia/copia#10", key("Internet"), key("Cámara"))); show(sheet = Sheet.Dock); rest(500)
+            rule.onAllNodesWithText("Internet").onLast().performClick(); rest(500); rule.onAllNodesWithText("Notas").onLast().performClick(); rest(300)
+            assertEquals(listOf(key("Teléfono"), "copia/copia#10", key("Notas"), key("Cámara")), Prefs.dock)
+        } finally { f.set(null, emptySet<Long>()) }
+    }
+    @Test fun apagarLaPantallaNoRehaceElMismoFondo() {
+        val scene = Scene(); Prefs.saveLockMusic(false)
+        rule.setContent { app.vidrio.ui.LockScreen(scene, apps, false, 0, false, app.vidrio.ui.LockActions({}, {}, {}, {})) }
+        rule.waitUntil(20_000) { scene.walls != null }; rest(300); val before = scene.walls
+        app.vidrio.ui.Wallpaper.turn++; repeat(25) { Thread.sleep(80); rest(50) }
+        org.junit.Assert.assertSame(before, scene.walls)
+    }
+    @Test fun loDesinstaladoSeOlvida() {
+        Prefs.used("ya/no"); Prefs.used(key("Mapas")); Prefs.saveLockApps(listOf("ya/no", key("Mapas"))); show()
+        assertEquals(setOf(key("Mapas")), Prefs.uses.keys); assertEquals(1, Prefs.hours.size); assertEquals(listOf(key("Mapas")), Prefs.lockApps)
+    }
+    @Test fun lasFotosDeAntesNoSeQuedanGuardadas() {
+        val c = rule.activity; val src = File(c.cacheDir, "f.jpg").apply { outputStream().use { o -> ScreensTest::class.java.getResourceAsStream("/portada.jpg")!!.copyTo(o) } }
+        val u = android.net.Uri.fromFile(src); val w = app.vidrio.ui.Wallpaper
+        assertEquals(3, w.saveSeveral(c, listOf(u, u, u))); assertEquals(1, w.saveSeveral(c, listOf(u)))
+        assertEquals(listOf(true, false, false), (0..2).map { w.has(c, w.several(it)) })
+    }
+    @Test fun siElNavegadorSeCaeVidrioSigue() {
+        val t = app.vidrio.ui.TubePlayer(rule.activity, "abcdefghijk", 0)
+        val gone = object : android.webkit.RenderProcessGoneDetail() { override fun didCrash() = false; override fun rendererPriorityAtExit() = 0 }
+        assertEquals(true, t.web.webViewClient.onRenderProcessGone(t.web, gone)); org.junit.Assert.assertTrue("abcdefghijk" in app.vidrio.music.YouTube.failed)
+    }
+    @Test fun enSilencioNoDiceVibrar() {
+        rule.activity.getSystemService(android.media.AudioManager::class.java).ringerMode = android.media.AudioManager.RINGER_MODE_SILENT
+        lockAll(app.vidrio.data.LockPart.Tools); lockScreen(); rule.onNodeWithText("En vibrar").assertDoesNotExist(); rule.onNodeWithText("En silencio").assertExists()
+    }
+    @Test fun laCopiaNoSaltaLaProteccion() {
+        finger = false; Prefs.saveHideLock(true); show(sheet = Sheet.Backup); rest(400); opened.clear()
+        tap("Recuperar de un archivo"); tap("Guardar en un archivo"); assertEquals(listOf("huella", "huella"), opened)
+    }
+
+    // ---- Animaciones por parte ----
+    @Test fun ajustesDeCadaAnimacion() {
+        show(sheet = Sheet.Moves); rest(500); shot("140-animaciones")
+        rule.onNodeWithText("Abrir menús").performScrollTo(); tap("Abrir menús"); rest(1500); shot("141-animacion-menus")
+        rule.onAllNodesWithText("Rebotar")[1].performClick(); rest(1500); assertEquals(app.vidrio.data.Play.Bounce, Prefs.play(app.vidrio.data.Moving.Menu)); shot("142-animacion-elegida")
+        rule.onNodeWithText("Volver a las de fábrica").performScrollTo(); tap("Volver a las de fábrica"); assertEquals(app.vidrio.data.Play.Slide, Prefs.play(app.vidrio.data.Moving.Menu))
+    }
+    @Test fun lasAnimacionesSeGuardanYVanEnLaCopia() {
+        Prefs.savePlay(app.vidrio.data.Moving.Entry, app.vidrio.data.Play.Flip); val copy = Prefs.export()
+        Prefs.savePlays(emptyMap()); assertEquals(true, Prefs.restore(rule.activity, copy)); assertEquals(app.vidrio.data.Play.Flip, Prefs.play(app.vidrio.data.Moving.Entry))
+        assertEquals(emptyMap<Any, Any>(), app.vidrio.data.playsOf(mapOf("Entry" to "Reveal", "Nada" to "Grow", "Menu" to "xx")))
+    }
+    /** Con cualquier tipo, el menú abre, se pasa a otro y se cierra dejando todo en su puesto. */
+    @Test fun todosLosTiposTerminanBien() {
+        val m = app.vidrio.data.Moving.entries; show(sheet = Sheet.Options)
+        for (n in 0 until m.maxOf { it.kinds.size }) {
+            Prefs.savePlays(m.associateWith { it.kinds[n % it.kinds.size] })
+            rest(1500); rule.onNodeWithText("Gestos").performScrollTo(); tap("Gestos"); rest(900)
+            rule.onNodeWithText("Tocar dos veces").assertExists(); rule.onNodeWithText("Copia de seguridad").assertDoesNotExist()
+            press("Volver"); rest(900); rule.onNodeWithText("Copia de seguridad").assertExists()
+        }
+    }
+    @Test fun pasoDeMenuAMedias() {
+        show(sheet = Sheet.Options); rest(500); rule.mainClock.autoAdvance = false
+        rule.onNodeWithText("Widgets").performClick(); rule.mainClock.advanceTimeBy(110); shot("143-paso-de-menu"); rule.mainClock.autoAdvance = true
+    }
+    @Test fun carpetaSaleDeSuIcono() {
+        Prefs.saveFolders(listOf(app.vidrio.data.Folder(1, "Fotos y más", listOf(key("Cámara"), key("Mapas"), key("Videos"))))); Prefs.saveHome(listOf("carpeta/1") + Prefs.home.take(5)); show(); rest(500)
+        rule.mainClock.autoAdvance = false; rule.onAllNodesWithContentDescription("Fotos y más").onFirst().performClick(); rule.mainClock.advanceTimeBy(90); shot("144-carpeta-a-medias")
+        rule.mainClock.autoAdvance = true; rest(900); shot("145-carpeta-abierta"); rule.onNodeWithText("Editar").assertExists()
+    }
+    /** Un toque muy corto también tiene que hundir el icono. */
+    @Test fun elToqueCortoSeNota() {
+        val source = androidx.compose.foundation.interaction.MutableInteractionSource(); var top = 0f
+        rule.setContent { val p = app.vidrio.ui.pressAmount(source).value; androidx.compose.runtime.SideEffect { top = maxOf(top, p) } }
+        val down = androidx.compose.foundation.interaction.PressInteraction.Press(androidx.compose.ui.geometry.Offset.Zero)
+        rule.runOnIdle { source.tryEmit(down); source.tryEmit(androidx.compose.foundation.interaction.PressInteraction.Release(down)) }
+        rest(900); org.junit.Assert.assertTrue("llegó a $top", top > .9f)
+    }
+    @Test fun elBloqueoEntraYQuedaCompleto() {
+        for (k in app.vidrio.data.Moving.Lock.kinds) assertEquals(1f, app.vidrio.ui.arrive(app.vidrio.ui.ENTRY_MS, 7, k), 0f)
+        app.vidrio.data.Badges.counts = counted; val scene = Scene(); val on = mutableStateOf(false)
+        rule.setContent { app.vidrio.ui.LockScreen(scene, apps, on.value, 0, false, app.vidrio.ui.LockActions({}, {}, {}, {})) }
+        rule.waitUntil(20_000) { scene.walls != null }; rule.mainClock.autoAdvance = false; on.value = true
+        rule.mainClock.advanceTimeBy(200); shot("146-bloqueo-entrando"); rule.mainClock.advanceTimeBy(1500); shot("147-bloqueo-completo"); rule.mainClock.autoAdvance = true
+    }
 }

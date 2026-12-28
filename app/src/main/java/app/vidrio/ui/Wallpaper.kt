@@ -35,7 +35,12 @@ object Wallpaper {
     fun several(i: Int) = "$LOCK-$i"
     fun has(context: Context, name: String) = file(context, name).exists()
     /** Guarda las fotos que se van a turnar; devuelve cuántas se pudieron leer. */
-    fun saveSeveral(context: Context, all: List<Uri>): Int { var n = 0; all.forEach { if (save(context, it, several(n))) n++ }; return n }
+    fun saveSeveral(context: Context, all: List<Uri>): Int {
+        var n = 0; all.forEach { if (save(context, it, several(n))) n++ }
+        // Las que sobran de la vez anterior no se quedan guardadas.
+        if (n > 0) for (i in n until app.vidrio.data.LockLook.MOST) file(context, several(i)).delete()
+        return n
+    }
 
     /** Copia la foto elegida, reducida al tamaño que hace falta. */
     fun save(context: Context, uri: Uri, name: String = HOME): Boolean = runCatching {

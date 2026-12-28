@@ -1,5 +1,8 @@
 package app.vidrio.ui
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -112,7 +115,7 @@ private fun Sign(name: String, plus: Boolean, enabled: Boolean, onClick: () -> U
     val source = remember { MutableInteractionSource() }
     val press = pressAmount(source)
     Box(Modifier.size(Touch).semantics { contentDescription = name }.clickable(source, null, enabled, onClick = onClick).graphicsLayer { alpha = if (enabled) 1f else .3f }, Alignment.Center) {
-        Box(Modifier.size(30.dp).graphicsLayer { val s = 1f - .14f * press.value; scaleX = s; scaleY = s }.drawBehind {
+        Box(Modifier.size(30.dp).graphicsLayer { pressed(press.value) }.drawBehind {
             drawCircle(Frosted)
             val a = 5.5.dp.toPx(); val w = 2.dp.toPx()
             drawLine(Color.White, center - Offset(a, 0f), center + Offset(a, 0f), w, StrokeCap.Round)
@@ -236,8 +239,8 @@ internal fun ColumnScope.DockSettings(dock: List<AppInfo>, onGrid: (Grid) -> Uni
     Group(Modifier, listOf(
         {
             Row(Modifier.fillMaxWidth().padding(4.dp, 12.dp)) {
-                dock.forEachIndexed { i, a ->
-                    Column(Modifier.weight(1f).clickable(null, null, onClickLabel = "Cambiar") { show(Sheet.Slot(true, i)) }, Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
+                dock.forEach { a ->
+                    Column(Modifier.weight(1f).clickable(null, null, onClickLabel = "Cambiar") { show(Sheet.Slot(true, Prefs.dock.indexOf(a.key))) }, Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
                         AppTile(a, 48.dp)
                         Label(a.label, 12.sp, Modifier.padding(horizontal = 3.dp))
                     }
@@ -291,10 +294,13 @@ internal fun ColumnScope.IconSettings(packs: List<Pair<String, String>>, host: H
 
 /** Una fila con lo elegido a la derecha; al tocarla muestra ahí mismo todas las opciones, sin cortar ninguna. */
 @Composable
-internal fun <T> Choice(name: String, all: List<T>, now: T?, title: (T) -> String, none: String = "", onPick: (T) -> Unit) {
+internal fun <T> Choice(name: String, all: List<T>, now: T?, title: (T) -> String, none: String = "", demo: (@Composable () -> Unit)? = null, onPick: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val turn by animateFloatAsState(if (open) 1f else 0f, Motion.move(Motion.FAST), label = "desplegar")
-    Column(Modifier.animateContentSize(Motion.move(Motion.MEDIUM))) {
+    // Abierta cerca del borde, la lista baja sola para que se vean todas las opciones.
+    val view = remember { BringIntoViewRequester() }
+    LaunchedEffect(open) { if (open) { delay(Motion.ms(if (Motion.off) 0 else Motion.MEDIUM) + 30L); view.bringIntoView() } }
+    Column(Modifier.bringIntoViewRequester(view).animateContentSize(Motion.move(Motion.MEDIUM))) {
         Line({ open = !open }, Modifier.semantics(mergeDescendants = true) { stateDescription = if (open) "Desplegado" else "Plegado" }) {
             NameAndNote(name, now?.let(title) ?: none)
             // La flecha apunta hacia abajo: esto se abre aquí, no lleva a otra pantalla.
@@ -305,6 +311,7 @@ internal fun <T> Choice(name: String, all: List<T>, now: T?, title: (T) -> Strin
             })
         }
         if (open) FlowRow(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 8.dp), Arrangement.spacedBy(7.dp)) { all.forEach { v -> Chip(title(v), v == now) { onPick(v) } } }
+        if (open) demo?.invoke()
     }
 }
 
@@ -360,7 +367,9 @@ internal fun ColumnScope.ActPicker(g: Gesture, show: (Sheet?) -> Unit) = Scroll 
 
 @Composable
 internal fun ColumnScope.BackupSettings(host: Host) = Scroll {
-    Group(Modifier, listOf({ Option("Guardar en un archivo", "") { host.saveBackup() } }, { Option("Recuperar de un archivo", "") { host.loadBackup() } }))
+    // La copia dice cuáles están ocultas y recuperar una puede quitar la protección.
+    fun safe(then: () -> Unit) = if (Prefs.hideLock) host.verify(then) else then()
+    Group(Modifier, listOf({ Option("Guardar en un archivo", "") { safe(host::saveBackup) } }, { Option("Recuperar de un archivo", "") { safe(host::loadBackup) } }))
     Foot("Guarda tus iconos, tamaños, estilo, gestos y animaciones. La foto de fondo no va incluida. Recuperar reemplaza lo que tienes ahora.")
 }
 

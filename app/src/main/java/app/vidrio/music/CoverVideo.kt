@@ -1,5 +1,6 @@
 package app.vidrio.music
 
+import kotlinx.coroutines.ensureActive
 import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +51,8 @@ object CoverVideo {
         val apple = runCatching { songs(title, artist).firstNotNullOfOrNull { (t, a) -> lookup(t, a, album) } }
         // La lista es un extra: si se cae, vale lo que dijo Apple.
         val url = apple.getOrNull() ?: runCatching { songs(title, artist).firstNotNullOfOrNull { (t, a) -> community(communityList(), t, a) } }.getOrNull()
+        // Si ya suena otra canción, el aviso es de ella.
+        ensureActive()
         if (url == null) status = ""
         if (url == null && apple.isFailure) { status = OFFLINE; return@withContext null }
         prefs.edit().putString(key, "${System.currentTimeMillis()} ${url ?: NONE}").apply()

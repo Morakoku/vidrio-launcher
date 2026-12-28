@@ -1,5 +1,7 @@
 package app.vidrio
 
+import app.vidrio.data.Play
+import app.vidrio.data.Moving
 import android.app.ActivityOptions
 import android.app.Application
 import android.app.role.RoleManager
@@ -261,7 +263,17 @@ class MainActivity : ComponentActivity(), Host {
 
     override fun launch(app: AppInfo, from: Rect?) {
         val v = window.decorView
-        val options = from?.let { ActivityOptions.makeScaleUpAnimation(v, it.left.toInt(), it.top.toInt(), it.width.toInt(), it.height.toInt()).toBundle() }
+        // Sin saber dónde estaba el icono, sale del centro.
+        val at = from ?: Rect(v.width * .4f, v.height * .45f, v.width * .6f, v.height * .55f)
+        fun own(enter: Int) = ActivityOptions.makeCustomAnimation(this, enter, if (enter == 0) 0 else R.anim.home_away)
+        val options = when (if (Motion.off) Play.None else Prefs.play(Moving.Open)) {
+            Play.Reveal -> ActivityOptions.makeClipRevealAnimation(v, at.left.toInt(), at.top.toInt(), at.width.toInt(), at.height.toInt())
+            Play.Slide -> own(R.anim.app_slide)
+            Play.Zoom -> own(R.anim.app_zoom)
+            Play.Fade -> own(R.anim.app_fade)
+            Play.None -> own(0)
+            else -> ActivityOptions.makeScaleUpAnimation(v, at.left.toInt(), at.top.toInt(), at.width.toInt(), at.height.toInt())
+        }.toBundle()
         if (!Apps.launch(this, app, options)) say("No se pudo abrir ${app.label}.")
     }
 

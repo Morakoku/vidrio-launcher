@@ -34,6 +34,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.media.AudioManager
 import app.vidrio.R
 import app.vidrio.data.AppInfo
 import app.vidrio.data.Event
@@ -106,7 +107,7 @@ internal fun LockParts(scene: Scene, apps: List<AppInfo>, active: Boolean, torch
             var rings by remember(now, active) { mutableStateOf(Phone.rings(context)) }
             Plate(scene) { Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
                 if (torch != null) Tool(R.drawable.u_torch, "Linterna", torch, act.torch)
-                Tool(if (rings) R.drawable.u_sound else R.drawable.u_vibra, if (rings) "Con sonido" else "En vibrar") { rings = Phone.ring(context) }
+                Tool(if (rings == AudioManager.RINGER_MODE_NORMAL) R.drawable.u_sound else R.drawable.u_vibra, when (rings) { AudioManager.RINGER_MODE_NORMAL -> "Con sonido"; AudioManager.RINGER_MODE_VIBRATE -> "En vibrar"; else -> "En silencio" }) { rings = Phone.ring(context) }
                 Tool(R.drawable.u_wifi, "Wifi") { act.after { Phone.wifi(context) } }
                 Tool(R.drawable.u_bt, "Bluetooth") { act.after { Phone.bluetooth(context) } }
             } }

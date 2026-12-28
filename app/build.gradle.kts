@@ -13,8 +13,8 @@ android {
         applicationId = "app.vidrio"
         minSdk = 28
         targetSdk = 36
-        versionCode = 21
-        versionName = "0.18.0"
+        versionCode = 23
+        versionName = "0.19.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

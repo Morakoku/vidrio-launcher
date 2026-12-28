@@ -1,5 +1,6 @@
 package app.vidrio
 
+import kotlinx.coroutines.launch
 import app.vidrio.data.Apps
 import app.vidrio.data.Group
 import app.vidrio.data.TileSize
@@ -284,5 +285,38 @@ class LogicTest {
         val all = app.vidrio.data.Weather.readHours("""{"hourly":{"time":["2026-12-28T12:00","2026-12-28T13:00","2026-12-28T14:00","2026-12-28T15:00"],"temperature_2m":[18.6,19,null,17],"weather_code":[0,61,3,3]}}""")
         assertEquals(listOf(19, 19, 17), all.map { it.degrees }); assertEquals("Lluvia", all[1].sky); assertEquals(0, app.vidrio.data.Weather.readHours("{}").size)
         app.vidrio.data.Weather.hours = all; assertEquals(listOf(12, 15), app.vidrio.data.Weather.ahead(java.time.LocalDateTime.of(2026, 12, 28, 12, 30)).map { it.at.hour }); assertEquals(0, app.vidrio.data.Weather.ahead(java.time.LocalDateTime.of(2026, 12, 28, 15, 30)).size); app.vidrio.data.Weather.hours = emptyList()
+    }
+
+    @Test fun descuentosYRecargos() {
+        fun eq(a: String?, b: String) = assertEquals(b, a, app.vidrio.data.solve(b))
+        eq("45.000", "50.000 - 10%"); eq("59.500", "50.000 + 19 %"); eq("40.500", "50.000-10%-10%"); eq("99,8", "100-10%*2"); eq("5.000", "50.000 x 10%"); eq("90", "(50+50)-10%"); eq("120", "100+(20)")
+    }
+    @Test fun horasDelClimaEnLaHoraDelCelular() {
+        val at = java.time.ZonedDateTime.of(2026, 12, 28, 15, 0, 0, 0, java.time.ZoneId.systemDefault())
+        val h = app.vidrio.data.Weather.readHours("""{"hourly":{"time":[${at.toEpochSecond()}],"temperature_2m":[20],"weather_code":[0]}}""")
+        assertEquals(listOf(at.toLocalDateTime()), h.map { it.at })
+    }
+    @Test fun copiaConUnAjusteDesconocidoVacio() {
+        assertEquals(mapOf("tabs" to true), app.vidrio.data.Backup.read("""{"vidrio":1,"ajustes":{"nuevo":"","tabs":"b:true"}}""", mapOf("tabs" to 'b')))
+    }
+    /** Las letras vienen de sitios ajenos: ninguna, por rara que sea, puede cerrar el launcher. */
+    @Test fun letrasDanadasNoCierranNada() {
+        val good = listOf("[00:01.00]hola <00:01.20>mundo\n[00:05.00](eco) sigue\n[99:99.99]\n[x]", "[00:01.00]<00:01.00>Ho<00:01.10>la <00:02.00>\n[00:03.00]", """<tt><body><p begin="1" end="2"><span begin="1" end="1.5">Ho</span><span begin="1.5" end="2">la</span></p></body></tt>""", "[ti:x]\n[offset:-99999999]\n[00:00.00] ( ")
+        val r = java.util.Random(7); val bits = "[]<>:.0123456789() \n\r♪&\"/".toList()
+        repeat(6000) { n ->
+            val b = StringBuilder(good[n % good.size]); repeat(1 + r.nextInt(6)) { val i = r.nextInt(b.length.coerceAtLeast(1)); if (b.isNotEmpty() && r.nextBoolean()) b.deleteCharAt(i) else b.insert(i.coerceAtMost(b.length), bits[r.nextInt(bits.size)]) }
+            val l = try { app.vidrio.music.Lyrics.parse(b.toString()) } catch (e: Exception) { throw AssertionError("con: $b", e) }
+            l.forEachIndexed { i, x -> try { app.vidrio.music.Lyrics.sung(x, l.getOrNull(i + 1)?.timeMs ?: Long.MAX_VALUE, 1500) } catch (e: Exception) { throw AssertionError("cantando: $b", e) } }
+        }
+    }
+
+    /** Al cambiar de ciudad sin internet no puede quedar la temperatura de la otra. */
+    @Test fun otraCiudadNoHeredaElClima() {
+        val w = app.vidrio.data.Weather
+        try {
+            w.now = app.vidrio.data.Weather.Now(31, "Despejado"); w.of = "Cúcuta;7.89;-72.50"
+            val j = kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Unconfined) { w.refresh("Bogotá;4.61;-74.08") }
+            val seen = w.now; j.cancel(); org.junit.Assert.assertTrue("quedó $seen", seen == null)
+        } finally { w.now = null; w.of = "" }
     }
 }

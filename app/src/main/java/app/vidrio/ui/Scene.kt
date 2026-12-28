@@ -26,6 +26,8 @@ class Scene {
     var search: () -> Float = { 0f }
     /** Milisegundos desde que apareció el inicio; al llegar a [ENTRY_MS] todo está en su puesto. */
     var entry by mutableFloatStateOf(ENTRY_MS)
+    /** Dónde estaba el icono que se tocó: de ahí sale su carpeta. */
+    var tapped: androidx.compose.ui.geometry.Rect? = null
     var coverZoom by mutableFloatStateOf(0f)
 
     /** El inicio entra pieza por pieza. */

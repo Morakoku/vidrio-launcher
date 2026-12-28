@@ -50,7 +50,8 @@ Además de los de la imagen están BitChord, el inicial, e Infinix.
 - Video de YouTube en una ventana pequeña, y sobre otras aplicaciones si lo activas.
 - Búsqueda por iniciales: «mp» encuentra Mercado Pago.
 - Colores tomados del fondo de pantalla.
-- Gestos, animaciones y cambio de página ajustables, hasta 144 Hz.
+- Animaciones a elección en cada parte (abrir aplicaciones, carpetas, menús, páginas, bloqueo), con muestra, velocidad y rebote. Hasta 144 Hz.
+- Gestos ajustables.
 - Copia de seguridad en un archivo.
 
 </details>

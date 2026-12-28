@@ -10,6 +10,7 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateDp
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -34,7 +35,9 @@ import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import app.vidrio.data.Moving
 import app.vidrio.data.PageStyle
+import app.vidrio.data.Play
 import app.vidrio.data.Prefs
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -72,6 +75,9 @@ object Motion {
     /** Entradas con rebote ajustable. */
     fun <T> pop(base: Int): FiniteAnimationSpec<T> = if (off) snap() else tween(ms(base), easing = overshoot())
 
+    /** Para algo que se abre con el tipo [kind]. Al cerrar nunca rebota. */
+    fun <T> open(kind: Play, base: Int, opening: Boolean = true): FiniteAnimationSpec<T> = if (kind == Play.None) snap() else if (opening && kind == Play.Bounce) pop(base) else move(base)
+
     /** Al soltar algo que se tocó: vuelve con más gracia que con la que bajó. */
     fun <T> release(): AnimationSpec<T> = if (off) snap() else spring(dampingRatio = 1f - .68f * bounce, stiffness = 420f * Prefs.moves.speed * Prefs.moves.speed)
 
@@ -82,22 +88,46 @@ object Motion {
     }
 }
 
-/** Entrada escalonada al volver al inicio: de 0 a 1 para la pieza número [i]. */
-fun Scene.appear(i: Int): Float {
-    val at = entry
-    if (at >= ENTRY_MS || Motion.off) return 1f
+/** De 0 a 1 para la pieza número [i] cuando van [at] milisegundos: llegan una detrás de otra. */
+fun arrive(at: Float, i: Int, kind: Play): Float {
+    if (at >= ENTRY_MS || Motion.off || kind == Play.None) return 1f
     // Con tope, para que la última pieza no se sienta tarde.
     val t = ((at - (i * Motion.STAGGER).coerceAtMost(300)) / Motion.VERY_SLOW).coerceIn(0f, 1f)
-    return Motion.overshoot().transform(t)
+    return (if (kind == Play.Slide || kind == Play.Fade) Motion.SmoothOut else Motion.overshoot()).transform(t)
 }
 
-fun Modifier.appear(scene: Scene, i: Int, rise: Float = 12f, scale: Float = .1f): Modifier = graphicsLayer {
-    val p = scene.appear(i)
-    if (p == 1f) return@graphicsLayer
+/** Entrada escalonada al volver al inicio. */
+fun Scene.appear(i: Int): Float = arrive(entry, i, Prefs.play(Moving.Entry))
+
+/** Dibuja una pieza que va en [p], de 0 a 1, con el tipo de animación [kind]. [far] es lo que recorre, en dp. */
+fun GraphicsLayerScope.play(kind: Play, p: Float, far: Float) {
+    if (p == 1f || kind == Play.None || Motion.off) return
+    val left = 1f - p; val a = Motion.amount.coerceAtMost(1.5f)
     alpha = (p * 1.6f).coerceIn(0f, 1f)
-    translationY = (1f - p) * rise.dp.toPx() * Motion.amount
-    scaleX = 1f - (1f - p) * scale * Motion.amount; scaleY = scaleX
+    when (kind) {
+        Play.Slide, Play.Bounce -> translationY = left * far.dp.toPx() * a
+        Play.Drop -> translationY = -left * far.dp.toPx() * a
+        Play.Grow -> { scaleX = 1f - .4f * left * a; scaleY = scaleX }
+        Play.Zoom -> { scaleX = 1f + .3f * left * a; scaleY = scaleX }
+        Play.Flip -> { cameraDistance = 14f; rotationX = -60f * left * a }
+        else -> Unit
+    }
 }
+
+/** Dibuja una pieza que se está tocando; [p] va de 0 a 1 y se pasa un poco al soltar. */
+fun GraphicsLayerScope.pressed(p: Float) {
+    if (p == 0f) return
+    val a = Motion.amount.coerceAtMost(1.6f)
+    when (Prefs.play(Moving.Press)) {
+        Play.Sink -> { scaleX = 1f - .13f * p * a; scaleY = scaleX }
+        Play.Jelly -> { scaleX = 1f + .12f * p * a; scaleY = 1f - .16f * p * a }
+        Play.Grow -> { scaleX = 1f + .12f * p * a; scaleY = scaleX }
+        Play.Fade -> alpha = (1f - .5f * p).coerceIn(0f, 1f)
+        else -> Unit
+    }
+}
+
+fun Modifier.appear(scene: Scene, i: Int): Modifier = graphicsLayer { play(Prefs.play(Moving.Entry), scene.appear(i), 34f) }
 
 /** Pieza que entra con la apertura [open] de una hoja o de una página, una detrás de otra. Se devuelve igual al cerrar. */
 fun Modifier.follow(i: Int, rise: Float = 12f, open: () -> Float): Modifier = graphicsLayer {
@@ -122,6 +152,9 @@ fun GraphicsLayerScope.pageMove(o: Float) {
             rotationY = 58f * o.coerceIn(-1f, 1f) * a
             alpha = 1f - .4f * d
         }
+        // La que se va se queda debajo y la nueva le pasa por encima.
+        PageStyle.Stack -> if (o < 0) { translationX = -o * size.width; scaleX = 1f - .12f * d * a; scaleY = scaleX; alpha = 1f - d }
+        PageStyle.Turn -> { transformOrigin = TransformOrigin(.5f, 1.3f); rotationZ = 16f * o.coerceIn(-1f, 1f) * a; alpha = 1f - .6f * d }
         PageStyle.Fade -> {
             translationX = -o * size.width
             scaleX = 1f - .06f * d * a; scaleY = scaleX
@@ -145,13 +178,19 @@ fun Modifier.wave(scene: Scene, page: Int, column: Int, columns: Int = 4): Modif
 @OptIn(ExperimentalAnimationApi::class)
 @Composable
 fun <T> Swap(state: T, modifier: Modifier = Modifier, dx: Int = 0, dy: Int = 0, scale: Float = 1f, base: Int = Motion.FAST, align: Alignment = Alignment.Center, content: @Composable (T) -> Unit) {
+    val kind = Prefs.play(Moving.Change)
+    val still = Motion.off || kind == Play.None
     AnimatedContent(
         state, modifier,
         transitionSpec = {
-            if (Motion.off) fadeIn(snap()) togetherWith fadeOut(snap()) using SizeTransform(clip = false) { _, _ -> snap() }
+            if (still) fadeIn(snap()) togetherWith fadeOut(snap()) using SizeTransform(clip = false) { _, _ -> snap() }
+            else if (kind == Play.Fade || kind == Play.Flip) fadeIn(Motion.swap(base)) togetherWith fadeOut(Motion.swap(Motion.QUICK)) using SizeTransform(clip = false) { _, _ -> Motion.move(base) }
             else {
-                val k = 3f * Motion.amount
-                val from = 1f - (1f - scale) * Motion.amount.coerceAtMost(1.4f)
+                // Deslizar recorre el doble y no encoge; sin rumbo propio, sube.
+                val slide = kind == Play.Slide
+                val k = (if (slide) 6f else 3f) * Motion.amount
+                val dy = if (slide && dx == 0 && dy == 0) 8 else dy
+                val from = if (slide) 1f else 1f - (1f - scale) * Motion.amount.coerceAtMost(1.4f)
                 (fadeIn(Motion.swap(base)) + scaleIn(Motion.pop(base), from.coerceAtLeast(.05f)) +
                     slideInHorizontally(Motion.move(base)) { (dx * k).roundToInt() } + slideInVertically(Motion.move(base)) { (dy * k).roundToInt() }) togetherWith
                     (fadeOut(Motion.swap(Motion.QUICK)) + scaleOut(Motion.move(Motion.QUICK), from.coerceAtLeast(.05f)) +
@@ -162,8 +201,10 @@ fun <T> Swap(state: T, modifier: Modifier = Modifier, dx: Int = 0, dy: Int = 0, 
         contentAlignment = align, label = "cambio",
     ) { s ->
         val soft = transition.animateDp({ Motion.swap(base) }, label = "enfoque") { if (it == EnterExitState.Visible) 0.dp else 2.dp }
+        val turn = transition.animateFloat({ Motion.swap(base) }, label = "giro") { when (it) { EnterExitState.PreEnter -> -90f; EnterExitState.Visible -> 0f; EnterExitState.PostExit -> 90f } }
         androidx.compose.foundation.layout.Box(
-            if (Build.VERSION.SDK_INT >= 31 && transition.isRunning && !Motion.off) Modifier.blur(soft.value, BlurredEdgeTreatment.Unbounded) else Modifier,
+            if (kind == Play.Flip && !still) Modifier.graphicsLayer { cameraDistance = 14f; if (dx != 0) rotationY = turn.value else rotationX = turn.value }
+            else if (Build.VERSION.SDK_INT >= 31 && transition.isRunning && kind == Play.Focus && !still) Modifier.blur(soft.value, BlurredEdgeTreatment.Unbounded) else Modifier,
             propagateMinConstraints = true,
         ) { content(s) }
     }

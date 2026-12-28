@@ -67,14 +67,17 @@ fun solve(text: String): String? {
         return plain.toDouble()
     }
     lateinit var sum: () -> Double
+    /** Lo último leído fue un porcentaje suelto: sumado o restado es una parte de lo que va, como en una calculadora. */
+    var lone = false
     fun atom(): Double {
         val c = clean[i]
+        lone = false
         var v = if (c == '-') { i++; -atom() } else if (c == '+') { i++; atom() } else if (c == '(') { i++; sum().also { require(clean[i] == ')'); i++ } } else number()
-        while (i < clean.length && clean[i] == '%') { v /= 100; i++ }
+        while (i < clean.length && clean[i] == '%') { v /= 100; i++; lone = true }
         return v
     }
-    fun product(): Double { var v = atom(); while (i < clean.length && clean[i] in "*/") { val o = clean[i++]; val b = atom(); v = if (o == '*') v * b else v / b }; return v }
-    sum = { var v = product(); while (i < clean.length && clean[i] in "+-") { val o = clean[i++]; val b = product(); v = if (o == '+') v + b else v - b }; v }
+    fun product(): Double { var v = atom(); while (i < clean.length && clean[i] in "*/") { val o = clean[i++]; val b = atom(); v = if (o == '*') v * b else v / b; lone = false }; return v }
+    sum = { var v = product(); while (i < clean.length && clean[i] in "+-") { val o = clean[i++]; val b = product().let { if (lone) v * it else it }; v = if (o == '+') v + b else v - b; lone = false }; v }
     val v = runCatching { sum().also { require(i == clean.length && it.isFinite() && kotlin.math.abs(it) < 1e15) } }.getOrNull() ?: return null
     return java.text.DecimalFormat("#,##0.######", java.text.DecimalFormatSymbols(java.util.Locale.ROOT).apply { groupingSeparator = '.'; decimalSeparator = ',' }).format(v + 0.0).let { if (it == "-0") "0" else it }
 }

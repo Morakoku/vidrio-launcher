@@ -141,5 +141,7 @@ internal fun ColumnScope.LockCountSettings() {
 internal fun ColumnScope.LockAppSettings(apps: List<AppInfo>, host: Host) {
     Foot("Hasta cinco. Se abren después de la huella.")
     Spacer(10.dp)
-    AppGrid(apps, { it.key in Prefs.lockApps }) { a -> if (a.key in Prefs.lockApps) Prefs.saveLockApps(Prefs.lockApps - a.key) else if (Prefs.lockApps.size < 5) Prefs.saveLockApps(Prefs.lockApps + a.key) else host.say("Ya hay cinco. Quita una primero.") }
+    // Las ocultas con protección no salen aquí: tampoco quitan sitio.
+    val row = Prefs.lockApps.filter { k -> apps.any { it.key == k } }
+    AppGrid(apps, { it.key in row }) { a -> if (a.key in row) Prefs.saveLockApps(row - a.key) else if (row.size < 5) Prefs.saveLockApps(row + a.key) else host.say("Ya hay cinco. Quita una primero.") }
 }
