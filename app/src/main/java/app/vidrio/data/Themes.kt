@@ -158,14 +158,16 @@ class Theme(files: Map<String, () -> InputStream>, private val end: () -> Unit) 
     }
 
     fun icon(c: ComponentName, label: String, system: Boolean, original: () -> Drawable): Drawable? {
-        val n = find(c, label, system)
-        if (n != null) {
-            val back = image(n + "_bg"); val front = image(n + "_top")
-            if (back != null && front != null) return AdaptiveIconDrawable(draw(back), draw(front))
-            image(n)?.let { return draw(it) }
-        }
-        return dress(original())
+        return find(c, label, system)?.let(::piece) ?: dress(original())
     }
+
+    /** Un dibujo por su nombre, en una capa o en dos. */
+    fun piece(n: String): Drawable? {
+        val back = image(n + "_bg"); val front = image(n + "_top")
+        return if (back != null && front != null) AdaptiveIconDrawable(draw(back), draw(front)) else image(n)?.let(::draw)
+    }
+    /** Los dibujos que son un icono entero. */
+    val names: List<String> get() = images.keys.map { it.removeSuffix("_bg").removeSuffix("_top") }.distinct().filter { n -> has(n) && ODD.none { n.startsWith(it) } }.sorted()
 
     /** A lo que el tema no dibuja se le pone su molde: la forma, el fondo y el borde. */
     private fun dress(d: Drawable): Drawable? {

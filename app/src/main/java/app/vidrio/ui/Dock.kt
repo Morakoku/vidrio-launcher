@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -78,7 +79,7 @@ val dockHeight: Dp get() = Unit1 + skin.dockPad * 2 + if (Prefs.dockNames) 20.dp
 /** Barra esmerilada con cuatro iconos y el buscador, que se estira hasta ocupar toda la fila. */
 @Composable
 fun Dock(
-    scene: Scene, apps: List<AppInfo>, drag: Drag, grip: Grip, open: () -> Float, searching: Boolean, query: String, onQuery: (String) -> Unit,
+    scene: Scene, apps: List<AppInfo>, drag: Drag, grip: Grip, swipe: (AppInfo) -> (() -> Unit)?, open: () -> Float, searching: Boolean, query: String, hint: String, onQuery: (String) -> Unit,
     onApp: (AppInfo, Rect?) -> Unit, onSearch: () -> Unit, onVoice: () -> Unit, onGo: () -> Unit, onHold: (Int) -> Unit, modifier: Modifier = Modifier,
 ) {
     val focus = remember { FocusRequester() }
@@ -115,7 +116,7 @@ fun Dock(
                     val o = if (Motion.off) open() else (open() * 1.3f - (n - 1 - i) * .1f).coerceIn(0f, 1f)
                     alpha = (1f - o * 1.8f).coerceIn(0f, 1f)
                     translationX = -22.dp.toPx() * o
-                }, w = unit, name = Prefs.dockNames, bare = skin.dockBare, onLong = { if (!searching) onHold(i) }, grip = grip.takeIf { !searching }, onOpen = { a, r -> if (!searching) onApp(a, r) },
+                }, w = unit, name = Prefs.dockNames, bare = skin.dockBare, onLong = { if (!searching) onHold(i) }, grip = grip.takeIf { !searching }, swipe = swipe(app).takeIf { !searching }, onOpen = { a, r -> if (!searching) onApp(a, r) },
             )
         } }
         if (Prefs.dockNames) Label("Buscar", 12.sp, Modifier.offset(slot * n, unit + drop + 6.dp).width(slot).graphicsLayer { alpha = 1f - open() }, align = TextAlign.Center, shadow = true)
@@ -144,7 +145,7 @@ fun Dock(
                 BasicTextField(
                     query, onQuery, Modifier.weight(1f).focusRequester(focus), singleLine = true, textStyle = TextStyle(Color.White, 18.sp), cursorBrush = SolidColor(Color.White),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { onGo() }),
-                    decorationBox = { inner -> Box { if (query.isEmpty()) Label("Buscar en internet", 17.sp, color = Color(0xD9FFFFFF), weight = FontWeight.Normal); inner() } },
+                    decorationBox = { inner -> Box(Modifier.heightIn(min = Touch), Alignment.CenterStart) { if (query.isEmpty()) Label(hint, 17.sp, color = Color(0xD9FFFFFF), weight = FontWeight.Normal); inner() } },
                 )
                 // Junto al campo, para que ya exista cuando se le pide el teclado.
                 LaunchedEffect(searching) { if (searching) { focus.requestFocus(); keyboard?.show() } else keyboard?.hide() }

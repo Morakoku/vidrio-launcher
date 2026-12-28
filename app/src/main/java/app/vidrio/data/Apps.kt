@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.LauncherApps
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -14,6 +15,9 @@ import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
+import android.os.UserHandle
+import android.os.UserManager
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import app.vidrio.R
@@ -42,10 +46,21 @@ sealed interface Glyph {
     companion object { const val SPREAD = 1.5f }
 }
 
-data class AppInfo(val label: String, val component: ComponentName, val group: Group, val glyph: Glyph, val system: Boolean = false) {
-    val key: String = component.flattenToString()
+/** Una aplicación. [profile] es 0 en la normal y, en una clonada o del trabajo, el número que Android da a ese perfil. */
+data class AppInfo(val label: String, val component: ComponentName, val group: Group, val glyph: Glyph, val system: Boolean = false, val profile: Long = 0) {
+    private val mark get() = if (profile == 0L) "" else "#$profile"
+    val key: String = component.flattenToString() + mark
+    /** Con qué nombre se cuentan sus notificaciones: las de una copia van aparte. */
+    val badge: String get() = component.packageName + mark
     val search: String = plain(label)
+    /** La primera letra de cada palabra: «Mercado Pago» es «mp» y «WhatsApp», «wa». */
+    val initials: String = label.split(WORDS).mapNotNull { plain(it).firstOrNull() }.joinToString("")
+    /** El grupo en el que se muestra: el que eligió la persona o el que le toca. */
+    val shelf: Group get() = Prefs.groups[key] ?: group
 }
+
+/** Entre palabras, y donde una minúscula va seguida de mayúscula. */
+private val WORDS = Regex("[^\\p{L}\\p{N}]+|(?<=\\p{Ll})(?=\\p{Lu})")
 
 fun plain(s: String): String = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
 
@@ -82,24 +97,25 @@ object Apps {
         val theme = if (Themes.owns(pack)) Themes.open(pack) else null
         val art = if (pack.isEmpty() || pack == IconPack.ORIGINAL || Themes.owns(pack)) null else IconPack.open(context, pack)
         try { coroutineScope {
-            pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-                .filter { it.activityInfo.packageName != context.packageName }
+            val mine = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                .map { ri -> Found(ComponentName(ri.activityInfo.packageName, ri.activityInfo.name), ri.activityInfo.applicationInfo, 0, { ri.loadLabel(pm) }, { ri.loadIcon(pm) }) }
+            (mine + copies(context)).filter { it.name.packageName != context.packageName }
                 // Con las aplicaciones duales, algunos celulares entregan la misma dos veces.
-                .distinctBy { it.activityInfo.packageName + "/" + it.activityInfo.name }
-                .map { ri ->
+                .distinctBy { it.name.flattenToString() + it.profile }
+                .map { f ->
                     async {
-                        val ai = ri.activityInfo
-                        val own = ComponentName(ai.packageName, ai.name)
-                        val system = ai.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM != 0
+                        val own = f.name
+                        val system = f.app.flags and ApplicationInfo.FLAG_SYSTEM != 0
+                        val label = f.label().toString()
                         AppInfo(
-                            ri.loadLabel(pm).toString(), own,
-                            groupOf(ai.packageName, ai.applicationInfo.category),
+                            label, own,
+                            groupOf(own.packageName, f.app.category),
                             // Un icono que no se puede dibujar no debe tumbar el launcher: queda el genérico de Android.
                             runCatching {
-                                (art?.invoke(own) ?: theme?.icon(own, ri.loadLabel(pm).toString(), system) { ri.loadIcon(pm) })?.let { Glyph.Art(draw(it, ICON_PX * 3 / 2, 0)) }
-                                    ?: if (pack == IconPack.ORIGINAL) full(ri.loadIcon(pm), ICON_PX) else glyphOf(ai.packageName, system) { ri.loadIcon(pm) }
+                                (art?.invoke(own) ?: theme?.icon(own, label, system) { f.icon() })?.let { Glyph.Art(draw(it, ICON_PX * 3 / 2, 0)) }
+                                    ?: if (pack == IconPack.ORIGINAL) full(f.icon(), ICON_PX) else glyphOf(own.packageName, system) { f.icon() }
                             }.recoverCatching { full(pm.defaultActivityIcon, ICON_PX) }.getOrElse { Glyph.Own(R.drawable.g_arc) },
-                            system,
+                            system, f.profile,
                         )
                     }
                 }
@@ -107,6 +123,33 @@ object Apps {
                 .sortedWith { a, b -> order.compare(a.label, b.label) }
         } } finally { theme?.close() }
     }
+
+    private class Found(val name: ComponentName, val app: ApplicationInfo, val profile: Long, val label: () -> CharSequence, val icon: () -> Drawable)
+
+    /** Perfiles que existen pero no dijeron qué tienen: lo suyo no se da por desinstalado. */
+    @Volatile private var silent: Set<Long> = emptySet()
+    fun unsure(key: String) = key.substringAfterLast('#', "").toLongOrNull()?.let { it in silent } == true
+
+    /** Las aplicaciones clonadas y las del perfil de trabajo. */
+    private fun copies(context: Context): List<Found> {
+        val la = context.getSystemService(LauncherApps::class.java) ?: return emptyList()
+        val um = context.getSystemService(UserManager::class.java) ?: return emptyList()
+        val quiet = HashSet<Long>()
+        val out = runCatching { la.profiles }.getOrNull().orEmpty().filter { it != Process.myUserHandle() }.flatMap { u ->
+            val n = um.getSerialNumberForUser(u)
+            val list = runCatching { la.getActivityList(null, u) }.getOrNull().orEmpty()
+            if (list.isEmpty()) quiet += n
+            list.map { a -> Found(a.componentName, a.applicationInfo, n, { a.label }, { a.getIcon(0) }) }
+        }
+        silent = quiet
+        return out
+    }
+
+    /** El perfil de Android de una aplicación; nulo si ya no existe. */
+    fun userOf(context: Context, app: AppInfo): UserHandle? = if (app.profile == 0L) Process.myUserHandle() else context.getSystemService(UserManager::class.java).getUserForSerialNumber(app.profile)
+
+    /** El icono propio de la aplicación, sin paquete ni dibujo del estilo. */
+    fun original(context: Context, app: AppInfo): Glyph = full(context.packageManager.getActivityIcon(app.component), ICON_PX)
 
     fun groupOf(pkg: String, category: Int): Group {
         val p = pkg.lowercase()
@@ -130,7 +173,7 @@ object Apps {
 
     /** El icono de la aplicación con más detalle, para los agrandados. */
     suspend fun sharp(context: Context, app: AppInfo): Glyph? = withContext(Dispatchers.Default) {
-        if (app.glyph !is Glyph.Full) null else runCatching { full(context.packageManager.getActivityIcon(app.component), BIG_PX) }.getOrNull()
+        if (app.glyph !is Glyph.Full || Prefs.faces[app.key]?.art.orEmpty().let { it.isNotEmpty() && it != Face.ORIGINAL }) null else runCatching { full(context.packageManager.getActivityIcon(app.component), BIG_PX) }.getOrNull()
     }
 
     internal fun full(d: Drawable, px: Int): Glyph {
@@ -171,12 +214,15 @@ object Apps {
     fun search(apps: List<AppInfo>, query: String): List<AppInfo> {
         val q = plain(query.trim())
         if (q.isEmpty()) return emptyList()
-        return apps.filter { q in it.search }.sortedBy {
-            when { it.search.startsWith(q) -> 0; it.search.contains(" $q") -> 1; else -> 2 }
+        // Con una sola letra las iniciales no dicen nada nuevo.
+        fun short(a: AppInfo) = q.length > 1 && a.initials.startsWith(q)
+        return apps.filter { q in it.search || short(it) }.sortedBy {
+            when { it.search.startsWith(q) -> 0; it.search.contains(" $q") -> 1; short(it) -> 2; else -> 3 }
         }
     }
 
     fun launch(context: Context, app: AppInfo, options: Bundle?): Boolean = runCatching {
+        if (app.profile != 0L) { context.getSystemService(LauncherApps::class.java).startMainActivity(app.component, userOf(context, app)!!, null, options); return@runCatching }
         context.startActivity(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(app.component)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),

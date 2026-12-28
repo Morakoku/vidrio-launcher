@@ -23,6 +23,7 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import app.vidrio.data.Always
 import app.vidrio.data.Prefs
 import org.junit.Rule
 import org.junit.Test
@@ -73,6 +74,14 @@ class RealStartTest {
             s.recreate(); rule.waitForIdle()
             rule.onNodeWithContentDescription("Buscar").performClick(); rule.waitForIdle()
         }
+    }
+
+    @Test fun buscaPorIniciales() {
+        fun one(name: String) = app.vidrio.data.AppInfo(name, android.content.ComponentName(name, name), app.vidrio.data.Group.Tools, app.vidrio.data.Glyph.Own(0))
+        val all = listOf("Mercado Pago", "WhatsApp", "YouTube Music", "Mapas", "Campo").map(::one)
+        fun find(q: String) = app.vidrio.data.Apps.search(all, q).map { it.label }
+        org.junit.Assert.assertEquals(listOf("Mercado Pago", "Campo"), find("mp"))
+        org.junit.Assert.assertEquals(listOf("WhatsApp"), find("wh")); org.junit.Assert.assertEquals(listOf("WhatsApp"), find("wa")); org.junit.Assert.assertEquals(listOf("YouTube Music"), find("ytm"))
     }
 
     @Test fun primeraVez() { install(90); walk() }
@@ -131,6 +140,34 @@ class RealStartTest {
         org.junit.Assert.assertEquals("", Prefs.skin)
     }
 
+    /** Al abrir otra aplicación el video pasa a su ventana solo si se pidió, y al volver regresa a su sitio. */
+    @Test fun videoSobreOtrasAplicaciones() {
+        install(20); Prefs.init(context); Prefs.saveAsked(); Prefs.saveTubeOut(false)
+        org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(true)
+        val music = app.vidrio.music.MusicState; val spot = app.vidrio.ui.TubeSpot; val out = app.vidrio.ui.TubeOut
+        val created = androidx.lifecycle.Lifecycle.State.CREATED; val resumed = androidx.lifecycle.Lifecycle.State.RESUMED
+        fun settle() { repeat(12) { Thread.sleep(60); rule.waitForIdle() } }
+        ActivityScenario.launch(MainActivity::class.java).use { s ->
+            settle(); s.onActivity { music.share("jNQXAC9IVRw", 0) }; settle()
+            val t = spot.player!!
+            fun plays() { t.Ears().tick(1, 10.0, 60.0); shadowOf(android.os.Looper.getMainLooper()).idle(); settle(); org.junit.Assert.assertTrue(t.playing) }
+            plays(); s.moveToState(created); org.junit.Assert.assertFalse(out.showing); org.junit.Assert.assertFalse("siguió sonando", t.playing)
+            s.moveToState(resumed); settle(); Prefs.saveTubeOut(true); org.junit.Assert.assertSame(t, spot.player)
+            plays(); s.moveToState(created)
+            org.junit.Assert.assertTrue("no salió la ventana", out.showing && out.visible); org.junit.Assert.assertTrue(t.playing); org.junit.Assert.assertNotSame(t.holder, t.web.parent)
+            context.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF)); shadowOf(android.os.Looper.getMainLooper()).idle()
+            org.junit.Assert.assertFalse(out.visible); org.junit.Assert.assertFalse(t.playing)
+            context.sendBroadcast(Intent(Intent.ACTION_USER_PRESENT)); shadowOf(android.os.Looper.getMainLooper()).idle(); org.junit.Assert.assertTrue(out.visible)
+            s.moveToState(resumed); settle()
+            org.junit.Assert.assertFalse(out.showing); org.junit.Assert.assertSame(t.holder, t.web.parent); org.junit.Assert.assertSame(t, spot.player)
+            // Sin el permiso se pausa, como antes.
+            org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(false)
+            plays(); s.moveToState(created); org.junit.Assert.assertFalse(out.showing); org.junit.Assert.assertFalse(t.playing)
+            s.moveToState(resumed); s.onActivity { music.choose("") }; settle()
+        }
+        Prefs.saveTubeOut(false)
+    }
+
     /** Sale al apagar la pantalla solo si está encendida, no en una llamada, y se va al desbloquear con la huella. */
     @Test fun bloqueoDeVerdad() {
         val app = shadowOf(context as android.app.Application)
@@ -152,5 +189,27 @@ class RealStartTest {
             org.junit.Assert.assertTrue("sigue abierta", now!!.isFinishing)
         }
         Prefs.saveLockScreen(false)
+    }
+
+    /** Se queda con la hora al apagar; el botón de encender lleva al bloqueo; y sin cable no se queda si solo es mientras carga. */
+    @Test fun horaSiempreALaVista() {
+        val app = shadowOf(context as android.app.Application)
+        fun off() { context.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF)); shadowOf(android.os.Looper.getMainLooper()).idle() }
+        val before = Prefs.lock
+        Prefs.saveLockScreen(true); Lock.dim = false
+        Prefs.saveLock(before.copy(always = Always.Charging)); off(); org.junit.Assert.assertFalse(Lock.dim)
+        Prefs.saveLock(before.copy(always = Always.Yes)); off(); org.junit.Assert.assertTrue(Lock.dim)
+        while (app.nextStartedActivity != null) Unit
+        off(); org.junit.Assert.assertFalse(Lock.dim); org.junit.Assert.assertNotNull(app.nextStartedActivity)
+        // Ya cumplido su tiempo se queda apagada.
+        off(); org.junit.Assert.assertTrue(Lock.dim); Lock.spent = true; off(); org.junit.Assert.assertFalse(Lock.dim)
+        ActivityScenario.launch(LockActivity::class.java).use { s ->
+            var now: LockActivity? = null; s.onActivity { now = it }
+            Lock.dim = true; rule.waitForIdle()
+            org.junit.Assert.assertEquals(.02f, now!!.window.attributes.screenBrightness)
+            Lock.dim = false; rule.waitForIdle()
+            org.junit.Assert.assertTrue(now!!.window.attributes.screenBrightness < 0)
+        }
+        Prefs.saveLock(before); Prefs.saveLockScreen(false)
     }
 }

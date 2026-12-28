@@ -9,6 +9,7 @@ import app.vidrio.data.webAddress
 import app.vidrio.music.CoverVideo
 import app.vidrio.music.LyricLine
 import app.vidrio.music.Lyrics
+import app.vidrio.music.YouTube
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -46,6 +47,35 @@ class LogicTest {
         val json = """{"results":[{"trackName":"Clocks (Live)","artistName":"Otro","collectionId":1},{"trackName":"Clocks","artistName":"Coldplay","collectionName":"A Rush","collectionId":2}]}"""
         assertEquals(listOf(2L), CoverVideo.albums(json, "Clocks - Remastered", "Coldplay", null))
         assertEquals(emptyList<Long>(), CoverVideo.albums(json, "Yellow", "Coldplay", null))
+    }
+
+    /** Usa internet: solo corre con -Dred=1. */
+    @Test fun opcionesParaCorregirDeVerdad() = kotlinx.coroutines.runBlocking {
+        assumeTrue(System.getProperty("red") == "1")
+        val l = Lyrics.options("La Bachata", "Manuel Turizo"); println("LETRAS " + l)
+        val v = YouTube.options("La Bachata Manuel Turizo"); println("VIDEOS " + v)
+        val text = CoverVideo.get("https://lrclib.net/api/get/${l.first().id}"); println("ELEGIDA " + Lyrics.parse(org.json.JSONObject(text).getString("syncedLyrics")).size)
+        assertEquals(true, v.size > 3 && v.all { it.title.isNotEmpty() && it.channel.isNotEmpty() })
+    }
+
+    @Test fun cancionCorregida() {
+        val all = mapOf(app.vidrio.data.Fix.key("Árbol", "Los Ñ") to app.vidrio.data.Fix("Arbol", "Los N", "123", -750, false, "jNQXAC9IVRw"), "b|a" to app.vidrio.data.Fix(shiftMs = 250))
+        assertEquals(all, app.vidrio.data.Fix.read(app.vidrio.data.Fix.write(all))); assertEquals(emptyMap<String, Any>(), app.vidrio.data.Fix.read("roto"))
+        val l = Lyrics.parse("[00:10.00]Hola amigo\n[00:12.00]Adiós")
+        assertEquals(listOf(9250L, 11250L), l.map { Lyrics.shift(it, -750) }.filter { it.text.isNotEmpty() }.map { it.timeMs })
+        val found = Lyrics.read("""[{"id":5,"trackName":"A","artistName":"B","duration":90.4,"syncedLyrics":"[00:01.00]x"},{"id":6,"trackName":"A","artistName":"B","duration":90,"syncedLyrics":null}]""")
+        assertEquals(listOf(Lyrics.Found("5", "A", "B", 90)), found)
+    }
+
+    @Test fun laHoraEnPalabras() {
+        fun say(h: Int, m: Int) = app.vidrio.data.timeInWords(h, m).joinToString(" ")
+        assertEquals(listOf("Son las doce en punto", "Es la una y uno", "Son las tres y cuarto", "Son las once y media", "Son las doce y cincuenta y nueve", "Son las diez y cuarenta", "Son las cinco y veintidós", "Son las seis y treinta y uno"),
+            listOf(say(0, 0), say(13, 1), say(15, 15), say(23, 30), say(12, 59), say(10, 40), say(17, 22), say(6, 31)))
+    }
+
+    @Test fun nombrePuestoAMano() {
+        val all = mapOf("a/b#10" to app.vidrio.data.Face("El otro", "foto 12"), "c/d" to app.vidrio.data.Face(art = "original"))
+        assertEquals(all, app.vidrio.data.Face.read(app.vidrio.data.Face.write(all)))
     }
 
     @Test fun agrupaAplicaciones() {
@@ -89,7 +119,7 @@ class LogicTest {
 
     @Test fun buscaOAbreDirecciones() {
         assertEquals("https://www.google.com/search?q=arepas+cerca+de+m%C3%AD", webAddress("arepas cerca de mí"))
-        assertEquals("https://guaki.online", webAddress("guaki.online"))
+        assertEquals("https://ejemplo.com", webAddress("ejemplo.com"))
         assertEquals("http://a.co/x?y=1", webAddress("http://a.co/x?y=1"))
         assertEquals("https://www.google.com/search?q=3.5+%2B+2", webAddress("3.5 + 2"))
     }
@@ -121,6 +151,32 @@ class LogicTest {
         assertEquals("Luna", CoverVideo.cleanTitle("Luna ft. ATL Jacob")); assertEquals("Left Behind", CoverVideo.cleanTitle("Left Behind | Video")); assertEquals("Daft", CoverVideo.cleanTitle("Daft"))
         val duo = """{"results":[{"trackName":"Desconocidos","artistName":"Mau y Ricky, Manuel Turizo & Camilo","collectionName":"A","collectionId":7},{"trackName":"Desconocidos","artistName":"Maui","collectionName":"B","collectionId":8}]}"""
         assertEquals(listOf(7L), CoverVideo.albums(duo, "Desconocidos", "Mau y Ricky, Manuel Turizo y Camilo", null))
+    }
+
+    @Test fun reconoceEnlacesDeYoutube() {
+        val id = "dQw4w9WgXcQ"
+        listOf("https://youtu.be/$id?si=abc", "Mira esto https://www.youtube.com/watch?v=$id&t=43s", "https://m.youtube.com/watch?app=desktop&v=$id", "https://youtube.com/shorts/$id?feature=share", "https://music.youtube.com/watch?v=$id", "https://www.youtube.com/live/$id")
+            .forEach { assertEquals(it, id, YouTube.idIn(it)) }
+        listOf("https://www.youtube.com/@canal", "https://example.com/watch?v=$id", "hola", "https://youtu.be/corto").forEach { assertEquals(it, null, YouTube.idIn(it)) }
+        assertEquals(listOf(43_000L, 90_000L, 3_723_000L, 0L, 0L), listOf("https://youtu.be/$id?t=43", "https://youtu.be/$id?si=x&t=1m30s", "https://youtu.be/$id?t=1h2m3s", "https://youtu.be/$id", "https://youtu.be/$id?si=t").map(YouTube::startIn))
+    }
+
+    @Test fun eligeElVideoDelMismoCanal() {
+        fun v(id: String, t: String, c: String, l: String) = """{"videoRenderer":{"videoId":"$id","title":{"runs":[{"text":"$t"}]},"ownerText":{"runs":[{"text":"$c"}]},"lengthText":{"simpleText":"$l"}}}"""
+        val json = """{"contents":{"a":[${v("copiacopia1", "TQG (Official Video)", "Otro canal", "3:37")},${v("largolargo1", "TQG (Official Video)", "KAROL G", "1:03:37")},${v("oficial0001", "TQG (Official Video)", "KAROL G", "3:37")},${v("emojiemoji1", "🔥🔥", "Canal", "0:10")}]}}"""
+        assertEquals("oficial0001", YouTube.choose(json, "TQG (Official Video)", "KAROL G", 217_400))
+        assertEquals("largolargo1", YouTube.choose(json, "TQG (Official Video)", "KAROL G", 3_817_000))
+        assertEquals(null, YouTube.choose(json, "TQG", "KAROL G", 217_400))
+        assertEquals("emojiemoji1", YouTube.choose(json, "🔥🔥", "Canal", 10_000))
+        assertEquals(null, YouTube.choose(json, "🔥", "Canal", 10_000))
+    }
+
+    /** Usa internet: solo corre con -Dred=1. */
+    @Test fun encuentraVideosDeYoutubeDeVerdad() = kotlinx.coroutines.runBlocking {
+        assumeTrue(System.getProperty("red") == "1")
+        assertEquals("jNQXAC9IVRw", YouTube.find("Me at the zoo", "jawed", 19_000))
+        assertEquals("jZGpkLElSu8", YouTube.find("KAROL G, Shakira - TQG (Official Video)", "KAROL G", 217_000))
+        assertEquals("Me at the zoo", YouTube.about("jNQXAC9IVRw")?.title)
     }
 
     /** Usa internet: solo corre con -Dred=1. */
@@ -187,5 +243,46 @@ class LogicTest {
         assumeTrue(System.getProperty("red") == "1")
         listOf("Ella Baila Sola" to "Eslabon Armado y Peso Pluma", "Veneka" to "Rawayana y Akapellah", "BAILE INoLVIDABLE" to "Bad Bunny", "Si Antes Te Hubiera Conocido" to "KAROL G", "Gata Only" to "FloyyMenor y Cris MJ", "Starboy (feat. Daft Punk)" to "The Weeknd")
             .forEach { (t, a) -> println("PAUSA $t: " + (runCatching { CoverVideo.lookup(t, a, null) }.let { r -> r.exceptionOrNull()?.toString()?.take(70) ?: r.getOrNull()?.takeLast(28) })); Thread.sleep(6000) }
+    }
+
+    @Test fun bloqueoGuardado() {
+        val l = app.vidrio.data.LockLook(face = app.vidrio.data.LockFace.Side, size = .9f, left = "", note = "«Hola» | \"ñ\"\n=", always = app.vidrio.data.Always.Ten)
+        org.junit.Assert.assertEquals(l, app.vidrio.data.LockLook.read(l.write()))
+        val old = app.vidrio.data.LockLook(left = "", right = "")
+        org.junit.Assert.assertEquals(old, app.vidrio.data.LockLook.read("", old))
+        org.junit.Assert.assertEquals(app.vidrio.data.LockLook(size = 1.2f), app.vidrio.data.LockLook.read("""{"face":"Nada","size":99,"shade":"x"}"""))
+    }
+
+    @Test fun cuentasDelBuscador() {
+        fun eq(a: String?, b: String) = assertEquals(b, a, app.vidrio.data.solve(b))
+        eq("75.000", "25.000 x 3"); eq("10.000", "20 % de 50.000"); eq("10.000", "20% de 50.000"); eq("22", "(3,5+2)*4"); eq("14", "2+3*4"); eq("2,5", "5/2"); eq("0,333333", "1/3"); eq("-3", "2-5"); eq("1.234.567", "1.234.566+1"); eq("3,75", "2.5*1.5"); eq("0", "5-5")
+        listOf("hola", "2026", "3-4-2026", "28/12/2026", "300-123-4567", "5/0", "2+", "50%", "-5", "1..2+3", "(2+3", "xbox 360", "+57 300 000 0000").forEach { eq(null, it) }
+    }
+    @Test fun loCopiado() {
+        fun kind(s: String) = app.vidrio.data.copiedKind(s)
+        listOf("https://ejemplo.com/x?a=1", "ejemplo.com", "www.a.com/b").forEach { assertEquals(it, app.vidrio.data.Copied.Link, kind(it)) }
+        listOf("+57 300 000 0000", "3000000000", "(601) 555-0000").forEach { assertEquals(it, app.vidrio.data.Copied.Phone, kind(it)) }
+        listOf("Calle 10 # 5-20, Bogotá", "hola", "1234", "mira https://a.com ya").forEach { assertEquals(it, app.vidrio.data.Copied.Text, kind(it)) }
+    }
+    @Test fun seccionesEnOrden() {
+        val all = app.vidrio.data.FindPart.entries
+        assertEquals(all, app.vidrio.data.piecesOf(emptyList(), all).map { it.first }); assertEquals(listOf("Recent", "Apps", "Where"), app.vidrio.data.piecesOf(emptyList(), all).filter { it.second }.map { it.first.name })
+        val got = app.vidrio.data.piecesOf(listOf("Song", "-Recent", "NoExiste", "Song"), all)
+        assertEquals(all.size, got.size); assertEquals("Song" to true, got[0].first.name to got[0].second); assertEquals("Recent" to false, got[1].first.name to got[1].second)
+        assertEquals(got, app.vidrio.data.piecesOf(app.vidrio.data.packPieces(got), all))
+    }
+    @Test fun diasQueFaltan() {
+        val d = java.time.LocalDate.of(2026, 12, 28); fun c(n: String, s: String) = app.vidrio.data.countdown(n, s, d)
+        assertEquals("9" to "días para el viaje", c("el viaje", "2027-01-06")); assertEquals("1" to "día", c("", "2026-12-29")); assertEquals("Hoy" to "es el viaje", c("el viaje", "2026-12-28")); assertEquals(null, c("x", "2026-12-27")); assertEquals(null, c("x", ""))
+    }
+    @Test fun frasesYAplicacionesDelMomento() {
+        val l = app.vidrio.data.LockLook(note = "a\nb\nc"); val d = java.time.LocalDate.of(2026, 12, 28)
+        assertEquals(setOf("a", "b", "c"), (0L..2L).map { l.phrase(d.plusDays(it)) }.toSet()); assertEquals("", app.vidrio.data.LockLook().phrase(d)); assertEquals(l.copy(many = 3, manyAt = 7), app.vidrio.data.LockLook.read(l.copy(many = 3, manyAt = 7).write()))
+        assertEquals(listOf("noche", "mucho"), app.vidrio.data.likely(mapOf("mucho" to 9, "noche" to 4), mapOf("noche@5" to 4, "mucho@2" to 9), 21)); assertEquals("mucho", app.vidrio.data.likely(mapOf("mucho" to 9, "noche" to 4), mapOf("noche@5" to 4, "mucho@2" to 9), 9).first())
+    }
+    @Test fun climaPorHoras() {
+        val all = app.vidrio.data.Weather.readHours("""{"hourly":{"time":["2026-12-28T12:00","2026-12-28T13:00","2026-12-28T14:00","2026-12-28T15:00"],"temperature_2m":[18.6,19,null,17],"weather_code":[0,61,3,3]}}""")
+        assertEquals(listOf(19, 19, 17), all.map { it.degrees }); assertEquals("Lluvia", all[1].sky); assertEquals(0, app.vidrio.data.Weather.readHours("{}").size)
+        app.vidrio.data.Weather.hours = all; assertEquals(listOf(12, 15), app.vidrio.data.Weather.ahead(java.time.LocalDateTime.of(2026, 12, 28, 12, 30)).map { it.at.hour }); assertEquals(0, app.vidrio.data.Weather.ahead(java.time.LocalDateTime.of(2026, 12, 28, 15, 30)).size); app.vidrio.data.Weather.hours = emptyList()
     }
 }

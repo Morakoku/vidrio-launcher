@@ -1,2 +1,5 @@
-<?xml version="1.0" encoding="utf-8"?><full-backup-content>
-    </full-backup-content>
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Lo que se busca y a qué hora se usa cada aplicación no sale del celular. -->
+    <exclude domain="sharedpref" path="privado.xml" />
+</full-backup-content>

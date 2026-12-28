@@ -13,6 +13,8 @@ import app.vidrio.data.pack
 object Homes {
     const val MOST = 6
     private const val ALL = 12
+    /** Widgets que caben en un mismo puesto. */
+    const val STACK = 5
 
     /** Filas que caben en la principal y en las demás; las anota la página al dibujarse. */
     var fitMain = ALL
@@ -65,7 +67,39 @@ object Homes {
         val b = base(i)
         if (key !in b || !multi(b)) Prefs.saveBoard(i, Board.without(Prefs.boards[i], key)) else store(i, Board.lift(b, ::span, key, homeColumns, fit(i)))
     }
-    fun remove(key: String) { lift(key); if (Board.isWidget(key)) Prefs.saveWidgets(Prefs.widgets - key) }
+    fun remove(key: String) { lift(key); if (Board.isWidget(key)) forget(key) }
+
+    /** El widget y los que van detrás de él. */
+    fun stack(key: String): List<String> = listOf(key) + Prefs.stacks[key].orEmpty()
+    /** Suelta un widget con toda su pila, esté donde esté. */
+    fun forget(key: String) {
+        Prefs.saveWidgets(Prefs.widgets - stack(key).toSet())
+        Prefs.saveStacks((Prefs.stacks - key).mapValues { it.value - key })
+        if (key in Prefs.swipes.values) Prefs.saveSwipes(Prefs.swipes.filterValues { it != key })
+    }
+    fun stackOn(root: String, key: String) {
+        val size = Prefs.widgets[root] ?: return
+        Prefs.saveWidgets(Prefs.widgets + (key to size))
+        Prefs.saveStacks(Prefs.stacks + (root to Prefs.stacks[root].orEmpty() + key))
+    }
+    /** Saca uno de la pila. Devuelve el que queda de primero. */
+    fun unstack(root: String, key: String): String {
+        val next = Prefs.stacks[root]?.firstOrNull() ?: return root
+        if (key != root) { forget(key); return root }
+        val size = Prefs.widgets[root]
+        if (size != null) Prefs.saveWidgets(Prefs.widgets + (next to size))
+        replace(root, next)
+        Prefs.saveStacks(Prefs.stacks - root + (next to Prefs.stacks[root].orEmpty().drop(1)))
+        Prefs.saveWidgets(Prefs.widgets - root)
+        return next
+    }
+
+    /** Lo que abre un icono al deslizar hacia arriba; nulo, nada. */
+    fun swipe(app: String, to: String?) {
+        val old = Prefs.swipes[app]
+        Prefs.saveSwipes(if (to == null) Prefs.swipes - app else Prefs.swipes + (app to to))
+        if (old != null && old != to && Board.isWidget(old)) Prefs.saveWidgets(Prefs.widgets - old)
+    }
 
     /** Cambia uno por otro en el mismo puesto. */
     fun replace(old: String, new: String) {

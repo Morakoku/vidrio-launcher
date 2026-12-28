@@ -1,5 +1,12 @@
 package app.vidrio.ui
 
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.horizontalScroll
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -11,7 +18,6 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -69,6 +75,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.vidrio.data.AppInfo
+import app.vidrio.data.Board
 import app.vidrio.data.Gesture
 import app.vidrio.data.Grid
 import app.vidrio.data.IconPack
@@ -98,12 +105,33 @@ sealed interface Sheet {
     data object Music : Sheet
     data object MakeHome : Sheet
     data object Hidden : Sheet
+    data object HiddenEdit : Sheet
+    data object Wall : Sheet
+    data object Song : Sheet
+    data class Face(val key: String) : Sheet
+    data class FaceIcons(val key: String, val pack: String) : Sheet
+    /** Qué abre un icono al deslizar hacia arriba. */
+    data class Swipe(val key: String) : Sheet
+    /** El widget que sale al deslizar sobre un icono. */
+    data class Pop(val key: String, val name: String) : Sheet
     data object Backup : Sheet
     data object Weather : Sheet
+    data object LockWeather : Sheet
+    data object FindWeather : Sheet
+    data object Find : Sheet
+    data object LockParts : Sheet
+    data object LockTodo : Sheet
+    data object LockCount : Sheet
+    data object LockApps : Sheet
+    data object LockPhrases : Sheet
     data object Pages : Sheet
     data object Lock : Sheet
+    /** Qué hace un botón de la pantalla de bloqueo. */
+    data class LockSide(val right: Boolean) : Sheet
     data object Widgets : Sheet
-    data class WidgetsOf(val pkg: String, val name: String) : Sheet
+    /** Elegir un widget para la pila de otro o para el deslizamiento de un icono: [into] es el nombre de ese widget o icono. */
+    data class WidgetsFor(val into: String) : Sheet
+    data class WidgetsOf(val pkg: String, val name: String, val into: String = "") : Sheet
     /** Lo que sale al dejar presionado un widget. */
     data class Widget(val key: String) : Sheet
     data class FolderOpen(val id: Int) : Sheet
@@ -122,9 +150,17 @@ class Quick(val label: String, val run: () -> Unit)
 
 /** A dónde vuelve cada menú; nulo si se cierra. */
 private val Sheet.parent: Sheet? get() = when (this) {
-    Sheet.Home, Sheet.Dock, Sheet.Drawer, Sheet.Icons, Sheet.Music, Sheet.Gestures, Sheet.Backup, Sheet.Moves, Sheet.Widgets, Sheet.Lock -> Sheet.Options
-    is Sheet.WidgetsOf -> Sheet.Widgets
+    Sheet.Home, Sheet.Dock, Sheet.Drawer, Sheet.Icons, Sheet.Music, Sheet.Gestures, Sheet.Backup, Sheet.Moves, Sheet.Widgets, Sheet.Lock, Sheet.Wall, Sheet.Find -> Sheet.Options
+    Sheet.FindWeather -> Sheet.Find
+    Sheet.LockParts, Sheet.LockPhrases -> Sheet.Lock
+    Sheet.LockWeather, Sheet.LockTodo, Sheet.LockCount, Sheet.LockApps -> Sheet.LockParts
+    is Sheet.WidgetsOf -> if (into.isEmpty()) Sheet.Widgets else Sheet.WidgetsFor(into)
+    is Sheet.WidgetsFor -> if (Board.isWidget(into)) Sheet.Widget(into) else Sheet.Swipe(into)
+    Sheet.HiddenEdit -> Sheet.Hidden
+    Sheet.Song -> Sheet.Music
+    is Sheet.FaceIcons -> Sheet.Face(key)
     Sheet.Pages -> Sheet.Home
+    is Sheet.LockSide -> Sheet.Lock
     Sheet.Hidden -> Sheet.Drawer
     Sheet.Weather -> Sheet.Home
     is Sheet.PickAct -> Sheet.Gestures
@@ -136,7 +172,7 @@ class EqChoice(val id: String, val label: String)
 @Composable
 fun Sheets(
     scene: Scene, sheet: Sheet?, apps: List<AppInfo>, dock: List<AppInfo>, equalizers: List<EqChoice>, isHome: Boolean, bottom: Dp, host: Host, onGrid: (Grid) -> Unit, onAddHome: (AppInfo) -> Unit, onOpen: (AppInfo, androidx.compose.ui.geometry.Rect?) -> Unit,
-    show: (Sheet?) -> Unit, onReplay: () -> Unit, onSlot: (Sheet.Slot, AppInfo) -> Unit, onWallpaper: () -> Unit, onMakeHome: () -> Unit, onAccess: () -> Unit, onWidget: (WidgetPick) -> Unit,
+    show: (Sheet?) -> Unit, onReplay: () -> Unit, onSlot: (Sheet.Slot, AppInfo) -> Unit, onWallpaper: () -> Unit, onMakeHome: () -> Unit, onAccess: () -> Unit, onWidget: (WidgetPick, String) -> Unit,
 ) {
     // Se conserva la última hoja mientras baja, para que no se vacíe a mitad de camino.
     var last by remember { mutableStateOf<Sheet?>(null) }
@@ -146,7 +182,9 @@ fun Sheets(
     if (sheet == null && open < .005f) return
     val content = last ?: return
     // Estos dejan ver el inicio detrás, para notar el cambio al momento.
-    val live = content is Sheet.Widget || content in listOf(Sheet.Moves, Sheet.Home, Sheet.Icons, Sheet.Music)
+    val live = content is Sheet.Widget || content in listOf(Sheet.Moves, Sheet.Home, Sheet.Icons, Sheet.Music, Sheet.Wall)
+    // Con las ocultas protegidas, tampoco salen en las listas para elegir.
+    val picks = remember(apps, Prefs.hidden, Prefs.hideLock) { if (Prefs.hideLock) apps.filter { it.key !in Prefs.hidden } else apps }
     val step = { i: Int -> Modifier.follow(i) { if (sheet == null) 1f else open } }
 
     // Se cierra arrastrándola hacia abajo; si no llega, vuelve a su sitio.
@@ -171,33 +209,49 @@ fun Sheets(
         ) {
             Box(Modifier.align(Alignment.CenterHorizontally).size(36.dp, 4.dp).clip(CircleShape).background(Color(0x66FFFFFF)))
             when (content) {
-                Sheet.Options -> Options(scene, isHome, step, show, onWallpaper, onMakeHome, onAccess)
-                Sheet.Moves -> MovesTuner(onReplay, { show(Sheet.Options) }) { show(null) }
+                Sheet.Options -> Options(scene, isHome, step, show, onMakeHome)
+                Sheet.Wall -> { Header("Fondo de pantalla", { show(Sheet.Options) }) { show(null) }; WallSettings(onWallpaper) }
+                is Sheet.Swipe -> { Header("Al deslizar hacia arriba") { show(null) }; SwipePicker(content.key, picks, host, show) }
+                Sheet.Song -> { Header("Corregir esta canción", { show(Sheet.Music) }) { show(null) }; SongSettings() }
+                is Sheet.Face -> apps.firstOrNull { it.key == content.key }?.let { a -> Header("Nombre e icono") { show(null) }; FaceSettings(a, remember(apps.size) { host.packs() }, host, show) }
+                is Sheet.FaceIcons -> apps.firstOrNull { it.key == content.key }?.let { a -> Header("Elige un icono", { show(content.parent) }) { show(null) }; FaceIcons(a, content.pack, host, show) }
+                is Sheet.Pop -> { Header(content.name) { show(null) }; PopWidget(content.key, host) }
+                Sheet.Moves -> { Header("Animaciones", { show(Sheet.Options) }) { show(null) }; MoveSettings(onReplay) }
                 Sheet.Home -> { Header("Inicio", { show(Sheet.Options) }) { show(null) }; HomeSettings(onGrid, show) }
-                Sheet.Weather -> { Header("Clima", { show(Sheet.Home) }) { show(null) }; WeatherSettings(show) }
+                Sheet.Weather -> { Header("Clima", { show(Sheet.Home) }) { show(null) }; WeatherSettings { show(Sheet.Home) } }
+                Sheet.LockWeather, Sheet.FindWeather -> { val back = content.parent; Header("Clima", { show(back) }) { show(null) }; WeatherSettings { show(back) } }
+                Sheet.Find -> { Header("Buscador", { show(Sheet.Options) }) { show(null) }; FindSettings(host, show) }
+                Sheet.LockParts -> { Header("Secciones del bloqueo", { show(Sheet.Lock) }) { show(null) }; LockPartSettings(host, show) }
+                Sheet.LockTodo -> { Header("Pendientes", { show(Sheet.LockParts) }) { show(null) }; LockTodoSettings() }
+                Sheet.LockCount -> { Header("Cuenta regresiva", { show(Sheet.LockParts) }) { show(null) }; LockCountSettings() }
+                Sheet.LockApps -> { Header("Aplicaciones de la fila", { show(Sheet.LockParts) }) { show(null) }; LockAppSettings(picks, host) }
+                Sheet.LockPhrases -> { Header("Frases", { show(Sheet.Lock) }) { show(null) }; LockPhraseSettings() }
                 Sheet.Pages -> { Header("Páginas del inicio", { show(Sheet.Home) }) { show(null) }; PageSettings() }
-                Sheet.Lock -> { Header("Pantalla de bloqueo", { show(Sheet.Options) }) { show(null) }; LockSettings(host, show, onAccess) }
-                Sheet.Widgets -> { Header("Widgets", { show(Sheet.Options) }) { show(null) }; WidgetList(host, show) }
-                is Sheet.WidgetsOf -> { Header(content.name, { show(Sheet.Widgets) }) { show(null) }; WidgetPicker(content.pkg, host, onWidget) }
+                Sheet.Lock -> { Header("Pantalla de bloqueo", { show(Sheet.Options) }) { show(null) }; LockSettings(scene, apps, host, show, onAccess) }
+                is Sheet.LockSide -> { Header(if (content.right) "Botón derecho" else "Botón izquierdo", { show(Sheet.Lock) }) { show(null) }; LockSidePicker(content.right, picks, show) }
+                Sheet.Widgets -> { Header("Widgets", { show(Sheet.Options) }) { show(null) }; WidgetList(host, "", show) }
+                is Sheet.WidgetsFor -> { Header("Elige un widget", { show(content.parent) }) { show(null) }; WidgetList(host, content.into, show) }
+                is Sheet.WidgetsOf -> { Header(content.name, { show(content.parent) }) { show(null) }; WidgetPicker(content.pkg, host) { onWidget(it, content.into) } }
                 is Sheet.Widget -> { Header(host.widgetName(content.key)) { show(null) }; WidgetMenu(content.key, host, show) }
                 is Sheet.FolderOpen -> Prefs.folders.firstOrNull { it.id == content.id }?.let { f ->
                     if (Prefs.locked) Header(f.name.ifEmpty { "Carpeta" }) { show(null) } else Header(f.name.ifEmpty { "Carpeta" }, action = "Editar") { show(Sheet.FolderEdit(f.id)) }
                     FolderView(f, apps) { show(null); onOpen(it, null) }
                 }
-                is Sheet.FolderEdit -> Prefs.folders.firstOrNull { it.id == content.id }?.let { f -> Header("Editar carpeta") { show(null) }; FolderEditor(f, apps, show) }
-                Sheet.Dock -> { Header("Barra", { show(Sheet.Options) }) { show(null) }; DockSettings(dock, onGrid, show) }
-                Sheet.Drawer -> { Header("Aplicaciones", { show(Sheet.Options) }) { show(null) }; DrawerSettings(onGrid, show) }
-                Sheet.Icons -> { Header("Iconos", { show(Sheet.Options) }) { show(null) }; IconSettings(remember(apps, Prefs.pack) { host.packs() }, host) }
-                Sheet.Music -> { Header("Música y letra", { show(Sheet.Options) }) { show(null) }; MusicSettings() }
+                is Sheet.FolderEdit -> Prefs.folders.firstOrNull { it.id == content.id }?.let { f -> Header("Editar carpeta") { show(null) }; FolderEditor(f, picks, show) }
+                Sheet.Dock -> { Header("Barra de abajo", { show(Sheet.Options) }) { show(null) }; DockSettings(dock, onGrid, show) }
+                Sheet.Drawer -> { Header("Todas las aplicaciones", { show(Sheet.Options) }) { show(null) }; DrawerSettings(host, onGrid, show) }
+                Sheet.Icons -> { Header("Iconos", { show(Sheet.Options) }) { show(null) }; IconSettings(remember(apps, Prefs.pack) { host.packs() }, host, onAccess) }
+                Sheet.Music -> { Header("Música y letra", { show(Sheet.Options) }) { show(null) }; MusicSettings(host, show) }
                 Sheet.MakeHome -> MakeHome(step, { show(null) }, onMakeHome)
                 Sheet.Gestures -> { Header("Gestos", { show(Sheet.Options) }) { show(null) }; GestureSettings(show) }
                 Sheet.Backup -> { Header("Copia de seguridad", { show(Sheet.Options) }) { show(null) }; BackupSettings(host) }
                 is Sheet.PickAct -> { Header(content.gesture.title, { show(Sheet.Gestures) }) { show(null) }; ActPicker(content.gesture, show) }
                 is Sheet.Menu -> { Header(content.app.label.ifEmpty { "Carpeta" }) { show(null) }; AppMenu(content, host, onAddHome, show) }
-                Sheet.Hidden -> {
-                    Header("Aplicaciones ocultas", { show(Sheet.Drawer) }) { show(null) }
+                Sheet.Hidden -> { Header("Aplicaciones ocultas", { show(Sheet.Drawer) }) { show(null) }; HiddenApps(apps, show) { onOpen(it, null) } }
+                Sheet.HiddenEdit -> {
+                    Header("Elegir cuáles ocultar", { show(Sheet.Hidden) }) { show(null) }
                     AppGrid(apps, { it.key in Prefs.hidden }) { a -> Prefs.saveHidden(if (a.key in Prefs.hidden) Prefs.hidden - a.key else Prefs.hidden + a.key) }
-                    Foot("Toca las que quieras ocultar. Siguen instaladas y las recuperas aquí.")
+                    Foot("Siguen instaladas y las abres desde «Aplicaciones ocultas».")
                 }
                 Sheet.Players -> {
                     Header("Reproductor") { show(null) }
@@ -219,7 +273,7 @@ fun Sheets(
                 }
                 Sheet.EqualizerAll -> {
                     Header("Tu ecualizador") { show(null) }
-                    AppGrid(apps, { false }) { Prefs.saveEq(it.key); show(null) }
+                    AppGrid(picks, { false }) { Prefs.saveEq(it.key); show(null) }
                 }
                 is Sheet.Slot -> {
                     Header(if (content.dock) "Icono de la barra" else "Icono del inicio") { show(null) }
@@ -227,7 +281,7 @@ fun Sheets(
                         Sizes(Prefs.sizes[k] ?: TileSize.One) { if (!Homes.resize(k, it.span)) host.say("No cabe más grande en esta página.") }
                         Head("Cambiar por otra aplicación")
                     }
-                    AppGrid(apps, { it.key == if (content.dock) Prefs.dock.getOrNull(content.index) else content.key }) { onSlot(content, it); show(null) }
+                    AppGrid(picks, { it.key == if (content.dock) Prefs.dock.getOrNull(content.index) else content.key }) { onSlot(content, it); show(null) }
                 }
             }
         }
@@ -237,12 +291,12 @@ fun Sheets(
 @Composable
 internal fun Header(title: String, onBack: (() -> Unit)? = null, action: String = "Listo", onDone: () -> Unit) = Row(Modifier.fillMaxWidth().padding(4.dp, 6.dp, 0.dp, 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
     if (onBack != null) Box(Modifier.offset(x = (-8).dp)) { Arrow("Volver", 180f, onClick = onBack) }
-    Label(title, 20.sp, Modifier.weight(1f).semantics { heading() }, FontWeight.SemiBold, Color.White, spacing = -.01f)
+    Label(title, 20.sp, Modifier.weight(1f).semantics { heading() }, FontWeight.SemiBold, Color.White, spacing = -.01f, lines = 2)
     Box(Modifier.heightIn(min = Touch).clickable(null, null, onClick = onDone).padding(horizontal = 12.dp), Alignment.Center) { Label(action, 17.sp, weight = FontWeight.SemiBold) }
 }
 
 @Composable
-internal fun Head(text: String) = Label(text, 13.sp, Modifier.padding(16.dp, 16.dp, 16.dp, 7.dp).semantics { heading() }, color = Dim)
+internal fun Head(text: String) = Label(text, 14.sp, Modifier.padding(16.dp, 20.dp, 16.dp, 8.dp).semantics { heading() }, color = Dim)
 
 @Composable
 internal fun Foot(text: String) = Label(text, 13.sp, Modifier.padding(16.dp, 8.dp, 16.dp, 0.dp), FontWeight.Normal, Dim, lines = 4, lineHeight = 18.sp)
@@ -258,7 +312,7 @@ internal fun Group(modifier: Modifier, rows: List<@Composable () -> Unit>) = Col
 
 /** Fila que se aclara mientras se toca y crece si la letra del celular es grande. */
 @Composable
-private fun Line(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+internal fun Line(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     val source = remember { MutableInteractionSource() }
     val press = pressAmount(source)
     Row(
@@ -294,7 +348,7 @@ private fun Sizes(now: TileSize, onPick: (TileSize) -> Unit) = Row(Modifier.fill
 }
 
 @Composable
-private fun PickIcon(app: AppInfo, on: Boolean) = Box(Modifier.border(2.5.dp, if (on) Color.White else Color.Transparent, RoundedCornerShape(18.dp)).padding(4.dp)) { AppTile(app, 48.dp) }
+private fun PickIcon(app: AppInfo, on: Boolean) = Box(Modifier.border(2.5.dp, if (on) Color.White else Color.Transparent, RoundedCornerShape(18.dp)).padding(4.dp)) { AppTile(app, 48.dp); Twin(app) }
 
 @Composable
 internal fun Chip(text: String, on: Boolean, onClick: () -> Unit) {
@@ -306,13 +360,18 @@ internal fun Chip(text: String, on: Boolean, onClick: () -> Unit) {
 
 /** Muestra de un estilo: tu fondo con sus iconos y su barra en pequeño. */
 @Composable
-private fun SkinCard(scene: Scene, s: Skin, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun SkinCard(scene: Scene, plain: Skin, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val s = if (plain.alive) plain.tinted(wallTint) else plain
     val shape = RoundedCornerShape(22.dp)
     val p by animateFloatAsState(if (on) 1f else 0f, Motion.swap(Motion.FAST), label = "estilo")
-    Box(modifier.height(112.dp).semantics(mergeDescendants = true) { selected = on }.clip(shape).clickable(null, null, onClick = onClick).border(2.dp, lerp(Line, Color.White, p), shape)) {
-        scene.walls?.let { Image(it.soft.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-        Column(Modifier.fillMaxSize().background(s.dockTint.copy(alpha = if (s.poster) .3f else 0f)).padding(12.dp), Arrangement.SpaceBetween) {
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { repeat(s.columns) { Box(Modifier.size(18.dp).clip(RoundedCornerShape(18.dp * s.round)).background(Color(0x59FFFFFF))) } }
+    Box(modifier.height(132.dp).semantics(mergeDescendants = true) { selected = on }.clip(shape).clickable(null, null, onClick = onClick).border(2.dp, lerp(Line, Color.White, p), shape)) {
+        scene.walls?.let { Image(it.soft.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, colorFilter = if (s.gray) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) else null) }
+        Column(Modifier.fillMaxSize().background(if (s.poster) s.dockTint.copy(alpha = .3f) else Color.Black.copy(s.veil)).padding(12.dp), Arrangement.SpaceBetween) {
+            // La hora con su letra es lo que más cambia de un estilo a otro.
+            Box(Modifier.fillMaxWidth().clearAndSetSemantics { }, if (s.clock == ClockAt.Center) Alignment.Center else Alignment.CenterStart) {
+                BasicText("9:41", style = TextStyle(s.ink, (s.hour * .36f / LocalDensity.current.fontScale).sp, s.heft, fontFamily = s.face, letterSpacing = (-.035).em))
+            }
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { repeat(s.columns) { Box(Modifier.size(if (s.columns > 5) 13.dp else 16.dp).clip(RoundedCornerShape(16.dp * s.round)).background(if (s.alive) s.pen else Color(0x73FFFFFF))) } }
             Row(Modifier.fillMaxWidth().height(24.dp).clip(RoundedCornerShape(24.dp * if (s.poster) .5f else .36f)).background(s.dockTint).border(.8.dp, Line, RoundedCornerShape(24.dp * if (s.poster) .5f else .36f)).padding(horizontal = 7.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 repeat(5) { Box(Modifier.size(12.dp).clip(RoundedCornerShape(12.dp * s.round)).background(Color(0xB3FFFFFF))) }
             }
@@ -332,32 +391,36 @@ internal fun AppGrid(apps: List<AppInfo>, selected: (AppInfo) -> Boolean, onPick
         }
     }
 
+/** Primero las pantallas, después cómo se ve todo y al final lo que casi nunca se toca. A la derecha solo va lo que ayuda a decidir. */
 @Composable
-private fun ColumnScope.Options(scene: Scene, isHome: Boolean, step: (Int) -> Modifier, show: (Sheet?) -> Unit, onWallpaper: () -> Unit, onMakeHome: () -> Unit, onAccess: () -> Unit) {
+private fun ColumnScope.Options(scene: Scene, isHome: Boolean, step: (Int) -> Modifier, show: (Sheet?) -> Unit, onMakeHome: () -> Unit) {
     Header("Opciones") { show(null) }
     Column(Modifier.weight(1f, false).verticalScroll(rememberScrollState())) {
-        Row(step(0).fillMaxWidth().padding(bottom = 12.dp), Arrangement.spacedBy(10.dp)) {
-            Skins.all.forEach { s -> SkinCard(scene, s, s == skin, Modifier.weight(1f)) { Prefs.saveSkin(s.id) } }
+        val wide = with(LocalDensity.current) { 138.dp.roundToPx() }
+        Row(step(0).fillMaxWidth().horizontalScroll(rememberScrollState((Skins.all.indexOfFirst { it.id == skin.id } - 1).coerceAtLeast(0) * wide)), Arrangement.spacedBy(10.dp)) {
+            Skins.all.forEach { s -> SkinCard(scene, s, s.id == skin.id, Modifier.width(128.dp)) { Prefs.saveSkin(s.id) } }
         }
+        Head("Pantallas")
         Group(step(1), listOf(
-            { Option("Inicio", "$homeColumns × $homeRows") { show(Sheet.Home) } },
+            { Option("Inicio", "") { show(Sheet.Home) } },
             { Option("Widgets", "") { show(Sheet.Widgets) } },
-            { Option("Barra", "${Prefs.grid.dock} iconos") { show(Sheet.Dock) } },
-            { Option("Aplicaciones", "$drawerColumns columnas") { show(Sheet.Drawer) } },
-            { Option("Música y letra", Prefs.player.title) { show(Sheet.Music) } },
-            { Option("Paquete de iconos", if (Prefs.pack.isEmpty()) "Del estilo" else if (Prefs.pack == IconPack.ORIGINAL) "Originales" else if (Themes.owns(Prefs.pack)) "Tema" else "Instalado") { show(Sheet.Icons) } },
-            { Option("Gestos", "") { show(Sheet.Gestures) } },
-            { Option("Animaciones", if (Motion.reduced) "Apagadas por el celular" else MOVES.firstOrNull { it.second.near(Prefs.moves) }?.first ?: "A tu gusto") { show(Sheet.Moves) } },
+            { Option("Barra de abajo", "") { show(Sheet.Dock) } },
+            { Option("Buscador", "") { show(Sheet.Find) } },
+            { Option("Todas las aplicaciones", "") { show(Sheet.Drawer) } },
+            { Option("Música y letra", "") { show(Sheet.Music) } },
             { Option("Pantalla de bloqueo", if (Prefs.lockScreen) "Encendida" else "Apagada") { show(Sheet.Lock) } },
-            { Option("Fondo de pantalla", "Elegir foto", onWallpaper) },
         ))
-        Head("General")
-        Group(step(2), buildList {
-            if (Undo.past.isNotEmpty()) add { Option("Deshacer el último cambio", "") { Undo.back() } }
+        Head("Aspecto")
+        Group(step(2), listOf(
+            { Option("Fondo de pantalla", "") { show(Sheet.Wall) } },
+            { Option("Iconos", if (Prefs.pack.isEmpty()) "Del estilo" else if (Prefs.pack == IconPack.ORIGINAL) "Originales" else if (Themes.owns(Prefs.pack)) "Tema" else "Instalado") { show(Sheet.Icons) } },
+            { Option("Animaciones", if (Motion.reduced) "Apagadas" else moveName ?: "A tu gusto") { show(Sheet.Moves) } },
+        ))
+        Head("Uso")
+        Group(step(3), buildList {
+            add { Option("Gestos", "") { show(Sheet.Gestures) } }
             add { Switch("Bloquear el inicio", Prefs.locked) { Prefs.saveLocked(it) } }
-            add { Switch("Globos de notificaciones", Prefs.badges) { Prefs.saveBadges(it) } }
-            if (Prefs.badges && !MusicState.hasAccess) add { Option("Permiso para contarlas", "Dar", onAccess) }
-            add { Option("Ecualizador", when (Prefs.eq) { "" -> "Elegir"; Prefs.EQ_HIDDEN -> "Sin botón"; else -> "Elegido" }) { show(Sheet.Equalizer) } }
+            if (Undo.past.isNotEmpty()) add { Option("Deshacer el último cambio", "") { Undo.back() } }
             add { Option("Copia de seguridad", "") { show(Sheet.Backup) } }
             if (!isHome) add { Option("Usar como inicio del celular", "", onMakeHome) }
         })
@@ -379,10 +442,18 @@ internal fun Switch(text: String, value: Boolean, onChange: (Boolean) -> Unit) =
     })
 }
 
+/** Con la letra del celular muy grande lo elegido baja a otra línea; al lado cortaría el nombre. */
+@Composable
+internal fun RowScope.NameAndNote(name: String, note: String) {
+    val big = LocalDensity.current.fontScale > 1.4f
+    val first: @Composable (Modifier) -> Unit = { Label(name, 17.sp, it, FontWeight.Normal, Color.White, lines = if (big) 4 else 2) }
+    val second: @Composable () -> Unit = { if (note.isNotEmpty()) Label(note, 16.sp, color = Dim, weight = FontWeight.Normal) }
+    if (big) Column(Modifier.weight(1f)) { first(Modifier); second() } else { first(Modifier.weight(1f)); second() }
+}
+
 @Composable
 internal fun Option(text: String, note: String, onClick: () -> Unit) = Line(onClick) {
-    Label(text, 17.sp, Modifier.weight(1f), FontWeight.Normal, Color.White, lines = 2)
-    if (note.isNotEmpty()) Label(note, 16.sp, color = Dim, weight = FontWeight.Normal)
+    NameAndNote(text, note)
     Box(Modifier.size(6.dp, 11.dp).drawBehind {
         val w = 2.dp.toPx(); val c = Color(0x80FFFFFF)
         drawLine(c, Offset(0f, 0f), Offset(size.width, size.height / 2), w, StrokeCap.Round)
@@ -392,27 +463,27 @@ internal fun Option(text: String, note: String, onClick: () -> Unit) = Line(onCl
 
 private fun Moves.near(o: Moves) = abs(speed - o.speed) < .01f && abs(bounce - o.bounce) < .01f && abs(amount - o.amount) < .01f
 
+private val moveName: String? get() = MOVES.firstOrNull { it.second.near(Prefs.moves) }?.first
+
 /** Al soltar cada control se repite la entrada del inicio, para sentir el cambio. */
 @Composable
-private fun ColumnScope.MovesTuner(onReplay: () -> Unit, onBack: () -> Unit, onDone: () -> Unit) {
-    Header("Tus animaciones", onBack, onDone = onDone)
-    val m = Prefs.moves
-    Row(Modifier.padding(bottom = 6.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(7.dp)) {
-        MOVES.forEach { (n, v) -> Chip(n, v.near(m)) { Prefs.saveMoves(v); onReplay() } }
-    }
-    Dial("Velocidad", { (Prefs.moves.speed - .5f) / 1.5f }, onReplay) { Prefs.saveMoves(Prefs.moves.copy(speed = .5f + it * 1.5f)) }
-    Dial("Rebote", { Prefs.moves.bounce }, onReplay) { Prefs.saveMoves(Prefs.moves.copy(bounce = it)) }
-    Dial("Intensidad", { Prefs.moves.amount / 1.5f }, onReplay) { Prefs.saveMoves(Prefs.moves.copy(amount = it * 1.5f)) }
-    Label("Al cambiar de página", 13.sp, Modifier.padding(4.dp, 6.dp, 4.dp, 0.dp), color = Dim)
-    Row(Modifier.padding(bottom = 4.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(7.dp)) {
-        PageStyle.entries.forEach { p -> Chip(p.title, Prefs.pages == p) { Prefs.savePages(p) } }
-    }
-    Group(Modifier.padding(top = 6.dp), listOf { Switch("Carátula viva", Prefs.livingCover) { Prefs.saveLivingCover(it) } })
+private fun ColumnScope.MoveSettings(onReplay: () -> Unit) = Scroll {
+    Group(Modifier, listOf(
+        { Choice("Estilo", MOVES.map { it.first }, moveName, { it }, none = "A tu gusto") { n -> Prefs.saveMoves(MOVES.first { it.first == n }.second); onReplay() } },
+        { Dial("Velocidad", { (Prefs.moves.speed - .5f) / 1.5f }, onReplay) { Prefs.saveMoves(Prefs.moves.copy(speed = .5f + it * 1.5f)) } },
+        { Dial("Rebote", { Prefs.moves.bounce }, onReplay) { Prefs.saveMoves(Prefs.moves.copy(bounce = it)) } },
+        { Dial("Intensidad", { Prefs.moves.amount / 1.5f }, onReplay) { Prefs.saveMoves(Prefs.moves.copy(amount = it * 1.5f)) } },
+    ))
+    Spacer(12.dp)
+    Group(Modifier, listOf(
+        { Choice("Al cambiar de página", PageStyle.entries, Prefs.pages, { it.title }) { Prefs.savePages(it) } },
+        { Switch("Carátula viva", Prefs.livingCover) { Prefs.saveLivingCover(it) } },
+    ))
     if (Motion.reduced) Foot("Tu celular tiene apagadas las animaciones. Se activan en sus ajustes de accesibilidad.")
 }
 
 @Composable
-internal fun Dial(name: String, value: () -> Float, onDone: (() -> Unit)? = null, onChange: (Float) -> Unit) = Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-    Label(name, 15.sp, Modifier.width(104.dp), color = Color.White)
+internal fun Dial(name: String, value: () -> Float, onDone: (() -> Unit)? = null, onChange: (Float) -> Unit) = Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    Label(name, 17.sp, Modifier.width(112.dp), FontWeight.Normal, Color.White, lines = 2)
     Bar(value, name, Modifier.weight(1f), knob = true, onDone = onDone?.let { f -> { f() } }, onChange = onChange)
 }

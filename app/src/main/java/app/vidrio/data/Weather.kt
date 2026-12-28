@@ -16,10 +16,14 @@ data class City(val name: String, val region: String, val lat: Double, val lon: 
 
 /** Clima de Open-Meteo, gratis y sin cuenta. Usa la ciudad que escribe la persona, no la ubicación del celular. */
 object Weather {
+    data class Hour(val at: java.time.LocalDateTime, val degrees: Int, val sky: String)
     data class Now(val degrees: Int, val sky: String)
 
     private const val AGENT = "Vidrio launcher"
     var now by mutableStateOf<Now?>(null); internal set
+    var hours by mutableStateOf<List<Hour>>(emptyList()); internal set
+    /** Cinco horas, de dos en dos, desde [now]. */
+    fun ahead(now: java.time.LocalDateTime): List<Hour> = hours.filter { it.at.plusHours(1).isAfter(now) }.filterIndexed { i, _ -> i % 2 == 0 }.take(5).takeIf { it.size > 1 }.orEmpty()
 
     fun parse(saved: String): City? = saved.split(';').takeIf { it.size == 3 }?.let { (n, a, b) -> City(n, "", a.toDoubleOrNull() ?: return null, b.toDoubleOrNull() ?: return null) }
     /** Con dos decimales basta: es el centro de la ciudad. */
@@ -37,12 +41,17 @@ object Weather {
 
     fun read(json: String): Now = JSONObject(json).getJSONObject("current").let { Now(it.getDouble("temperature_2m").roundToInt(), sky(it.getInt("weather_code"))) }
 
+    fun readHours(json: String): List<Hour> = JSONObject(json).optJSONObject("hourly")?.let { h ->
+        val t = h.getJSONArray("time"); val d = h.getJSONArray("temperature_2m"); val s = h.getJSONArray("weather_code")
+        (0 until t.length()).filter { !d.isNull(it) && !s.isNull(it) }.map { Hour(java.time.LocalDateTime.parse(t.getString(it)), d.getDouble(it).roundToInt(), sky(s.getInt(it))) }
+    }.orEmpty()
+
     /** Si falla la red, prueba otras tres veces y deja el último dato. */
     suspend fun refresh(saved: String) {
-        val c = parse(saved) ?: run { now = null; return }
+        val c = parse(saved) ?: run { now = null; hours = emptyList(); return }
         repeat(4) { n ->
-            val got = withContext(Dispatchers.IO) { runCatching { read(CoverVideo.get("https://api.open-meteo.com/v1/forecast?latitude=${c.lat}&longitude=${c.lon}&current=temperature_2m,weather_code", AGENT)) }.getOrNull() }
-            if (got != null) { now = got; return }
+            val got = withContext(Dispatchers.IO) { runCatching { CoverVideo.get("https://api.open-meteo.com/v1/forecast?latitude=${c.lat}&longitude=${c.lon}&current=temperature_2m,weather_code&hourly=temperature_2m,weather_code&forecast_hours=14&timezone=auto", AGENT).let { read(it) to readHours(it) } }.getOrNull() }
+            if (got != null) { now = got.first; hours = got.second; return }
             delay(30_000L * (n + 1))
         }
     }

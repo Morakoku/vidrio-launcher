@@ -81,8 +81,8 @@ fun VaultPage(scene: Scene, apps: List<AppInfo>, grip: Grip, active: Boolean, to
     LaunchedEffect(active) { if (!active) { focus.clearFocus(); query = ""; group = null; grid.scrollToItem(0) } }
     LaunchedEffect(group, query) { grid.scrollToItem(0) }
 
-    val groups = remember(apps) { Group.entries.filter { g -> apps.any { it.group == g } } }
-    val shown = when { query.isNotBlank() -> Apps.search(apps, query); group != null -> apps.filter { it.group == group }; else -> apps }
+    val groups = remember(apps, Prefs.groups) { Group.entries.filter { g -> apps.any { it.shelf == g } } }
+    val shown = when { query.isNotBlank() -> Apps.search(apps, query); group != null -> apps.filter { it.shelf == group }; else -> apps }
     val all = group == null && query.isBlank()
     // Las más usadas primero; al principio, las de la barra.
     val often = remember(apps, active, cols) { val by = apps.associateBy { it.key }; (Prefs.uses.entries.sortedByDescending { it.value }.map { it.key } + Prefs.dock + Prefs.home).distinct().mapNotNull { by[it] }.take(cols) }

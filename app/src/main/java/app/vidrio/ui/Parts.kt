@@ -13,10 +13,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
@@ -64,13 +67,16 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
@@ -164,22 +170,22 @@ fun AppTile(app: AppInfo, w: Dp, h: Dp = w, unit: Dp = minOf(w, h), glyph: Glyph
             }
         }
     }
-    else if (glyph is Glyph.Art) Box(Modifier.size(w, h), Alignment.Center) { Image(glyph.image, null, Modifier.size(mark)) }
-    else if (glyph is Glyph.Full && !skin.framed) Box(Modifier.size(w, h).clip(shape).background(Color(glyph.color)), Alignment.Center) {
-        glyph.back?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+    else if (glyph is Glyph.Art) Box(Modifier.size(w, h), Alignment.Center) { Image(glyph.image, null, Modifier.size(mark), colorFilter = ash) }
+    else if (glyph is Glyph.Full && !skin.framed) Box(Modifier.size(w, h).clip(shape).background(ashen(glyph.color)), Alignment.Center) {
+        glyph.back?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, colorFilter = ash) }
         // Los iconos viejos son cuadrados: más pequeños, para que el círculo no les corte las puntas.
-        Image(glyph.front, null, Modifier.requiredSize(mark * Glyph.SPREAD * if (glyph.old) .74f else 1f))
+        Image(glyph.front, null, Modifier.requiredSize(mark * Glyph.SPREAD * if (glyph.old) .74f else 1f), colorFilter = ash)
     } else if (glyph is Glyph.Full) Box(Modifier.size(w, h).clip(shape).background(Color.White), Alignment.Center) {
         val edge = unit * .1f
-        Box(Modifier.size(w - edge * 2, h - edge * 2).clip(RoundedCornerShape(unit * .2f)).background(Color(glyph.color)), Alignment.Center) {
-            glyph.back?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-            Image(glyph.front, null, Modifier.requiredSize((mark - edge * 2) * Glyph.SPREAD))
+        Box(Modifier.size(w - edge * 2, h - edge * 2).clip(RoundedCornerShape(unit * .2f)).background(ashen(glyph.color)), Alignment.Center) {
+            glyph.back?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, colorFilter = ash) }
+            Image(glyph.front, null, Modifier.requiredSize((mark - edge * 2) * Glyph.SPREAD), colorFilter = ash)
         }
     } else Box(if (bare) Modifier.size(w, h) else Modifier.size(w, h).clip(shape).background(Frosted).border(.8.dp, Line, shape), Alignment.Center) {
         if (glyph is Glyph.Own) {
-            Icon(glyph.res, mark * skin.mark, Modifier.silver())
+            Icon(glyph.res, mark * skin.mark, Modifier.silver(), skin.pen)
             if (glyph.res == R.drawable.g_cal) Label(LocalDate.now().dayOfMonth.toString(), (mark.value * skin.mark * .45f).sp, Modifier.padding(top = 1.dp), FontWeight.Bold, Color(0xFF6A6A6A))
-        } else if (glyph is Glyph.Mono) Image(glyph.image, null, Modifier.requiredSize(mark * Glyph.SPREAD * skin.mark * 1.33f).silver())
+        } else if (glyph is Glyph.Mono) Image(glyph.image, null, Modifier.requiredSize(mark * Glyph.SPREAD * skin.mark * 1.33f).silver(), colorFilter = ColorFilter.tint(skin.pen))
     }
 }
 
@@ -188,20 +194,22 @@ fun AppTile(app: AppInfo, w: Dp, h: Dp = w, unit: Dp = minOf(w, h), glyph: Glyph
 @Composable
 fun AppCell(
     app: AppInfo, modifier: Modifier = Modifier, w: Dp = Unit1, h: Dp = w, name: Boolean = true, big: Glyph? = null, bare: Boolean = false,
-    onLong: (() -> Unit)? = null, grip: Grip? = null, onOpen: (AppInfo, Rect?) -> Unit,
+    onLong: (() -> Unit)? = null, grip: Grip? = null, swipe: (() -> Unit)? = null, onOpen: (AppInfo, Rect?) -> Unit,
 ) {
     val lifted by animateFloatAsState(if (grip != null && grip.drag.app?.key == app.key && !grip.drag.moved) 1f else 0f, Motion.move(Motion.QUICK), label = "levantar")
     val source = remember { MutableInteractionSource() }
     val press = pressAmount(source)
     val at = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    val count = (app.glyph as? Glyph.Folder)?.apps?.map { it.component.packageName }?.distinct()?.sumOf { Badges.counts[it] ?: 0 } ?: Badges.counts[app.component.packageName] ?: 0
+    val count = (app.glyph as? Glyph.Folder)?.apps?.map { it.badge }?.distinct()?.sumOf { Badges.counts[it] ?: 0 } ?: Badges.counts[app.badge] ?: 0
     Column(
         modifier.semantics(mergeDescendants = true) {
             if (!name) contentDescription = app.label
-            if (count > 0) stateDescription = if (count == 1) "1 notificación" else "$count notificaciones"
+            val said = listOfNotNull("Copia".takeIf { app.profile != 0L }, if (count > 1) "$count notificaciones" else if (count == 1) "1 notificación" else null)
+            if (said.isNotEmpty()) stateDescription = said.joinToString(", ")
         }
             .then(if (grip != null && onLong != null) Modifier.semantics { onLongClick("Opciones") { onLong(); true } } else Modifier).grip(app, grip)
             .graphicsLayer { if (grip != null && grip.drag.hidden == app.key) alpha = 0f }
+            .then(if (swipe != null) Modifier.upward(swipe) else Modifier)
             // Con [grip], el toque largo lo atiende él.
             .combinedClickable(source, null, onLongClick = onLong.takeIf { grip == null }) { onOpen(app, at[0]?.takeIf { it.isAttached }?.boundsInRoot()) }.padding(top = Head),
         Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally,
@@ -210,9 +218,30 @@ fun AppCell(
             val s = 1f - .1f * press.value * Motion.amount.coerceAtMost(1.6f) * (1f - lifted) + .1f * lifted
             scaleX = s; scaleY = s
         }) { Swap(app, scale = .4f, base = Motion.VERY_SLOW) { AppTile(it, w, h, minOf(w, h, Unit1), if (it == app && big != null) big else it.glyph, bare) }
+            Twin(app)
             Badge(count, Modifier.align(Alignment.TopEnd).offset(skin.badgeOut, -skin.badgeOut * 1.2f))
         }
         if (name) Label(app.label, 12.sp, Modifier.fillMaxWidth().padding(horizontal = 3.dp), align = TextAlign.Center, shadow = true)
+    }
+}
+
+/** Marca de una aplicación clonada o del trabajo, para no confundirla con la otra. */
+@Composable
+internal fun BoxScope.Twin(app: AppInfo) {
+    if (app.profile != 0L) Box(Modifier.align(Alignment.BottomEnd).size(18.dp).clearAndSetSemantics { }.clip(CircleShape).background(Color(0xE6202022)).border(.8.dp, Color(0x80FFFFFF), CircleShape), Alignment.Center) { Label("2", 11.sp, weight = FontWeight.Bold) }
+}
+
+/** Deslizar hacia arriba sobre el icono. Lo demás sigue de largo: hacia abajo es de la pantalla y a los lados, de las páginas. */
+@Composable
+private fun Modifier.upward(run: () -> Unit): Modifier {
+    val now by rememberUpdatedState(run)
+    return semantics { customActions = listOf(CustomAccessibilityAction("Deslizar hacia arriba") { now(); true }) }.pointerInput(Unit) {
+        awaitEachGesture {
+            val d = awaitFirstDown(requireUnconsumed = false)
+            var total = 0f
+            val s = awaitVerticalTouchSlopOrCancellation(d.id) { c, over -> if (over < 0f) { c.consume(); total = over } } ?: return@awaitEachGesture
+            if (verticalDrag(s.id) { total += it.positionChange().y; it.consume() } && total < -18.dp.toPx()) now()
+        }
     }
 }
 

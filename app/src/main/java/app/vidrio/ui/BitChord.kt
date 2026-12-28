@@ -43,11 +43,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -190,7 +194,7 @@ private class Backdrop(val mesh: ArtworkMesh?, val blur: ImageBitmap)
 /** Página de música de BitChord: carátula a lo ancho que se funde con sus colores, controles, y la letra al tocar las comillas. */
 @Composable
 fun BitChordPage(
-    scene: Scene, lyrics: List<LyricLine>, video: String?, active: Boolean, clean: Boolean, top: Dp, bottom: Dp,
+    scene: Scene, lyrics: List<LyricLine>, video: String?, tube: String?, active: Boolean, clean: Boolean, top: Dp, bottom: Dp,
     onClean: () -> Unit, onPlayers: () -> Unit, onEq: () -> Unit, onOpenPlayer: () -> Unit, onStyle: () -> Unit,
 ) = BitChordTheme(Prefs.lyricSize) {
     val context = LocalContext.current
@@ -244,7 +248,7 @@ fun BitChordPage(
         val artBottom = boxTop + groupTop + wantArt
         val hero = artBottom + ART_TITLE_GAP / 2
         val clipBottom = (width * PORTRAIT_COVER_HEIGHT_RATIO).coerceAtMost(maxHeight)
-        val seam by animateDpAsState(if (card) 0.dp else if (clipShown) clipBottom else hero, if (Motion.off) snap() else tween(320, easing = FastOutSlowInEasing), label = "meshSeam")
+        val seam by animateDpAsState(if (card || tube != null) 0.dp else if (clipShown) clipBottom else hero, if (Motion.off) snap() else tween(320, easing = FastOutSlowInEasing), label = "meshSeam")
         val blurAlpha by animateFloatAsState(if (lyricsOpen) 1f else 0f, tween(360, easing = FastOutSlowInEasing), label = "fullArtworkBackdropCrossfade")
 
         ArtworkMeshBackdrop(clipMesh ?: still?.mesh, seam = { seam })
@@ -265,7 +269,8 @@ fun BitChordPage(
             .graphicsLayer {
                 val s = if (card) idle + (1f - idle) * p() else 1f
                 scaleX = s; scaleY = s
-                alpha = 1f - if (card) 0f else clip.value * (1f - p())
+                // Con un video de YouTube la carátula solo sale en miniatura, junto al título de la letra.
+                alpha = if (tube != null) p() else 1f - if (card) 0f else clip.value * (1f - p())
             }
             .then(if (card || p() > .98f) Modifier.shadow(10.dp, shape) else Modifier.clip(RoundedCornerShape(8.dp * p())))
             .graphicsLayer { compositingStrategy = if (!card && p() < 1f) CompositingStrategy.Offscreen else CompositingStrategy.Auto }
@@ -290,6 +295,14 @@ fun BitChordPage(
         val back by rememberUpdatedState { lyricsOpen = false }
         val opened by rememberUpdatedState(lyricsOpen)
         Box(Modifier.fillMaxWidth().height(if (lyricsOpen) boxTop + HEADER_HEIGHT else if (clean) maxHeight else hero).pointerInput(Unit) { detectTapGestures(onLongPress = { hold() }) { if (opened) back() else toggle() } })
+
+        // ---- Video de YouTube: siempre a la vista; con la letra abierta sube y la letra va debajo ----
+        val tubeTall = width * 9 / 16
+        // El video no vive en esta página sino encima de todas, para que no se corte al cambiar; aquí solo se le dice su sitio.
+        if (tube != null) SideEffect { TubeSpot.top = { with(density) { lerp((boxTop + groupTop + (wantArt - tubeTall) / 2).coerceAtLeast(boxTop), boxTop + HEADER_HEIGHT + 6.dp, p()).toPx() } } }
+        else if (MusicState.tube != null && !lyricsOpen && !clean) Box(Modifier.fillMaxWidth().height(hero), Alignment.Center) {
+            Box(Modifier.height(Touch).clip(CircleShape).background(Color.White).clickable(onClick = onOpenPlayer).padding(horizontal = 22.dp), Alignment.Center) { Label("Ver en YouTube", 16.sp, color = Color.Black, weight = FontWeight.SemiBold) }
+        }
 
         CompositionLocalProvider(LocalPlayerChrome provides true, LocalChromeSoftened provides !lyricsOpen) {
             val fade = 1f - hidden.value
@@ -325,7 +338,7 @@ fun BitChordPage(
             // ---- Letra completa ----
             val panel by animateFloatAsState(if (lyricsOpen && p() > .98f) 1f else 0f, tween(if (lyricsOpen) 260 else 90), label = "panelFade")
             if (lyricsOpen || panel > 0f) Box(
-                Modifier.fillMaxSize().padding(start = PLAYER_GUTTER, end = PLAYER_GUTTER, top = boxTop + HEADER_HEIGHT, bottom = foot + (controls + 18.dp) * (1f - hidden.value)).graphicsLayer { alpha = panel },
+                Modifier.fillMaxSize().padding(start = PLAYER_GUTTER, end = PLAYER_GUTTER, top = boxTop + HEADER_HEIGHT + if (tube != null) tubeTall + 6.dp else 0.dp, bottom = foot + (controls + 18.dp) * (1f - hidden.value)).graphicsLayer { alpha = panel },
             ) {
                 LyricsPanel(
                     lines = lyrics, trackKey = track, playhead = playhead, looking = false, isPlaying = MusicState.playing, active = active && lyricsOpen, onSeekToLine = { if (MusicState.canSeek) position.jump(it) },
@@ -350,13 +363,14 @@ fun BitChordPage(
                 )
                 Spacer(Modifier.height(8.dp + spread))
                 TransportRow(
-                    isPlaying = MusicState.playing, isLoading = false, previousEnabled = true, nextEnabled = true, onPrevious = { way = -1; touches++; MusicState.previous() }, onPlayPause = { touches++; MusicState.playPause() }, onNext = { way = 1; touches++; MusicState.next() }, animationsActive = active,
+                    isPlaying = MusicState.playing, isLoading = false, previousEnabled = true, nextEnabled = MusicState.shared == null, onPrevious = { way = -1; touches++; MusicState.previous() }, onPlayPause = { touches++; MusicState.playPause() }, onNext = { way = 1; touches++; MusicState.next() }, animationsActive = active,
                 )
                 Spacer(Modifier.height(12.dp + spread))
                 if (Prefs.volumeBar) VolumeRow({ MusicState.volume }, { touches++; MusicState.changeVolume(context, it) }, {})
                 Spacer(Modifier.height(6.dp))
                 Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                     BottomGlyph(BitChordIcons.LyricsQuote, if (lyricsOpen) "Cerrar la letra" else "Abrir la letra", { lyricsOpen = !lyricsOpen }, highlighted = lyricsOpen, vibrant = true)
+                    if (tube != null) BottomGlyph(ImageVector.vectorResource(R.drawable.bc_cc), if (Prefs.captions) "Quitar los subtítulos" else "Poner los subtítulos", { Prefs.saveCaptions(!Prefs.captions) }, highlighted = Prefs.captions, vibrant = true)
                     BottomGlyph(BitChordIcons.AirPlay, "Cambiar de reproductor", onPlayers, vibrant = true)
                     if (Prefs.eq != Prefs.EQ_HIDDEN) BottomGlyph(ImageVector.vectorResource(R.drawable.bc_eq), "Abrir el ecualizador", onEq, vibrant = true)
                     else BottomGlyph(ImageVector.vectorResource(R.drawable.bc_more), "Estilos", onStyle, vibrant = true)

@@ -9,7 +9,12 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Para que la pantalla de bloqueo salga sola al apagar la pantalla. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Para la hora siempre a la vista: apagar la pantalla en el bolsillo. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
+    <!-- Solo se piden si la persona enciende la sección que los usa: personas de siempre y próxima cita. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
     <queries>
@@ -46,6 +51,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.HOME" />
                 <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <!-- Compartir un video desde YouTube. -->
+            <intent-filter android:label="@string/share_here">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
         <activity

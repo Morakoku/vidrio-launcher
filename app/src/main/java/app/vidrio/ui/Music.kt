@@ -70,13 +70,13 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MusicPage(
-    scene: Scene, lyrics: List<LyricLine>, video: String?, active: Boolean, clean: Boolean, top: Dp, bottom: Dp, height: Dp,
+    scene: Scene, lyrics: List<LyricLine>, video: String?, tube: String?, active: Boolean, clean: Boolean, top: Dp, bottom: Dp, height: Dp,
     onClean: () -> Unit, onPlayers: () -> Unit, onEq: () -> Unit, onPickEq: () -> Unit, onAccess: () -> Unit, onOpenPlayer: () -> Unit, onStyle: () -> Unit,
 ) {
     val context = LocalContext.current
     val hidden by animateFloatAsState(if (clean) 1f else 0f, Motion.move(if (clean) Motion.QUICK else Motion.FAST), label = "limpio")
     val title = MusicState.title
-    if (!MusicState.hasAccess || title == null) {
+    if ((!MusicState.hasAccess && MusicState.shared == null) || title == null) {
         Column(Modifier.fillMaxSize().padding(horizontal = 36.dp), Arrangement.Center, Alignment.CenterHorizontally) {
             Label(if (MusicState.hasAccess) "No hay nada sonando" else "Conecta tu música", 28.sp, weight = FontWeight.Bold, align = TextAlign.Center, spacing = -.02f, lines = 2, lineHeight = 34.sp)
             Label(
@@ -92,8 +92,9 @@ fun MusicPage(
         return
     }
 
-    if (Prefs.player == PlayerStyle.BitChord || Prefs.player == PlayerStyle.Card) {
-        BitChordPage(scene, lyrics, video, active, clean, top, bottom, onClean, onPlayers, onEq, onOpenPlayer, onStyle)
+    // Un video de YouTube necesita su propio sitio, a lo ancho; los demás diseños no lo tienen.
+    if (Prefs.player == PlayerStyle.BitChord || Prefs.player == PlayerStyle.Card || MusicState.tube != null) {
+        BitChordPage(scene, lyrics, video, tube, active, clean, top, bottom, onClean, onPlayers, onEq, onOpenPlayer, onStyle)
         return
     }
 

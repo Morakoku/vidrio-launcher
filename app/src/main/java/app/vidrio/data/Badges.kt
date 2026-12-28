@@ -30,13 +30,16 @@ object Badges {
     private fun read(service: NotificationListenerService): List<Note> {
         val order = service.currentRanking
         val rank = NotificationListenerService.Ranking()
+        val users = service.getSystemService(android.os.UserManager::class.java)
         return service.activeNotifications.orEmpty().mapNotNull { s ->
             val n = s.notification
             // Fuera lo fijo (descargas, reproductores) y lo que la persona apagó en los ajustes de Android.
-            if (!s.isClearable || s.user != Process.myUserHandle() || n.category == Notification.CATEGORY_TRANSPORT || n.category == Notification.CATEGORY_PROGRESS) return@mapNotNull null
+            if (!s.isClearable || n.category == Notification.CATEGORY_TRANSPORT || n.category == Notification.CATEGORY_PROGRESS) return@mapNotNull null
             if (order.getRanking(s.key, rank) && !rank.canShowBadge()) return@mapNotNull null
             @Suppress("DEPRECATION") val messages = n.extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.size ?: 1
-            Note(s.packageName, n.group, n.flags and Notification.FLAG_GROUP_SUMMARY != 0, messages.coerceAtLeast(1), n.number)
+            // Las de una copia, a su cuenta.
+            val app = if (s.user == Process.myUserHandle()) s.packageName else s.packageName + "#" + users.getSerialNumberForUser(s.user)
+            Note(app, n.group, n.flags and Notification.FLAG_GROUP_SUMMARY != 0, messages.coerceAtLeast(1), n.number)
         }
     }
 

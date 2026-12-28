@@ -12,6 +12,8 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Shader
 import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import app.vidrio.R
 import java.io.File
 import kotlin.math.max
@@ -24,10 +26,19 @@ object Wallpaper {
     /** Margen a cada lado para que el fondo se corra al cambiar de página. */
     const val MARGIN_DP = 26f
 
-    private fun file(context: Context) = File(context.filesDir, "fondo.img")
+    const val HOME = "fondo"
+    const val LOCK = "bloqueo"
+    private fun file(context: Context, name: String) = File(context.filesDir, "$name.img")
+
+    /** Sube cada vez que se apaga la pantalla: así cambia la foto del bloqueo. */
+    var turn by androidx.compose.runtime.mutableIntStateOf(0)
+    fun several(i: Int) = "$LOCK-$i"
+    fun has(context: Context, name: String) = file(context, name).exists()
+    /** Guarda las fotos que se van a turnar; devuelve cuántas se pudieron leer. */
+    fun saveSeveral(context: Context, all: List<Uri>): Int { var n = 0; all.forEach { if (save(context, it, several(n))) n++ }; return n }
 
     /** Copia la foto elegida, reducida al tamaño que hace falta. */
-    fun save(context: Context, uri: Uri): Boolean = runCatching {
+    fun save(context: Context, uri: Uri, name: String = HOME): Boolean = runCatching {
         val dm = context.resources.displayMetrics
         val limit = max(dm.widthPixels, dm.heightPixels)
         val bmp = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { d, info, _ ->
@@ -35,15 +46,29 @@ object Wallpaper {
             val k = limit * 1.2f / max(info.size.width, info.size.height)
             if (k < 1f) d.setTargetSize((info.size.width * k).roundToInt().coerceAtLeast(1), (info.size.height * k).roundToInt().coerceAtLeast(1))
         }
-        val tmp = File(context.filesDir, "fondo.tmp")
+        val tmp = File(context.filesDir, "$name.tmp")
         tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 93, it) }
-        tmp.renameTo(file(context))
+        tmp.renameTo(file(context, name))
     }.getOrDefault(false)
 
-    fun load(context: Context, w: Int, h: Int, density: Float, melts: Boolean): Walls {
+    /** Una foto en pequeño, para un icono. */
+    fun small(context: Context, uri: Uri): Bitmap? = runCatching {
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { d, info, _ ->
+            d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val k = 432f / minOf(info.size.width, info.size.height)
+            if (k < 1f) d.setTargetSize((info.size.width * k).roundToInt().coerceAtLeast(1), (info.size.height * k).roundToInt().coerceAtLeast(1))
+        }
+    }.getOrNull()
+
+    fun load(context: Context, w: Int, h: Int, density: Float, melts: Boolean, name: String = HOME, photo: Bitmap? = null, gray: Boolean = false, veil: Float = 0f): Walls {
         val full = w + (2 * MARGIN_DP * density).roundToInt()
-        val mine = file(context).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }
+        val mine = photo ?: file(context, name).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }
         val out = if (mine != null && !melts) cover(mine, full, h) else melted(mine ?: BitmapFactory.decodeResource(context.resources, R.drawable.fondo, BitmapFactory.Options().apply { inScaled = false }), full, h)
+        // Sin color o más oscura, según el estilo. Va en la foto misma: así lo esmerilado queda igual.
+        if (gray || veil > 0f) Canvas(out).drawBitmap(out.copy(Bitmap.Config.ARGB_8888, false), 0f, 0f, Paint().apply {
+            val k = 1f - veil
+            colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(if (gray) 0f else 1f); postConcat(android.graphics.ColorMatrix().apply { setScale(k, k, k, 1f) }) })
+        })
         return Walls(out, blur(shrink(out, (full / density / 5).roundToInt()), 5, 3))
     }
 

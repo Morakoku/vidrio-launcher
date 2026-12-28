@@ -1,4 +1,9 @@
-<?xml version="1.0" encoding="utf-8"?><data-extraction-rules>
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
     <cloud-backup>
-        </cloud-backup>
-    </data-extraction-rules>
+        <exclude domain="sharedpref" path="privado.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="privado.xml" />
+    </device-transfer>
+</data-extraction-rules>

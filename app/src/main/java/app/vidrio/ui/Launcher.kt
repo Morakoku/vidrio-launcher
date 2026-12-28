@@ -8,6 +8,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -57,10 +61,17 @@ import app.vidrio.data.AppInfo
 import app.vidrio.data.Apps
 import app.vidrio.data.Block
 import app.vidrio.data.Board
+import app.vidrio.data.Face
 import app.vidrio.data.Folders
+import app.vidrio.data.IconShelf
 import app.vidrio.data.Grid
 import app.vidrio.data.PlayerStyle
+import app.vidrio.music.YouTube
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
+import app.vidrio.data.Phone
 import app.vidrio.data.Prefs
+import app.vidrio.data.Where
 import app.vidrio.data.Show
 import app.vidrio.data.TileSize
 import app.vidrio.data.WidgetApp
@@ -68,7 +79,6 @@ import app.vidrio.data.WidgetPick
 import app.vidrio.data.blocksOf
 import app.vidrio.music.CoverVideo
 import app.vidrio.music.LyricLine
-import app.vidrio.music.Lyrics
 import app.vidrio.music.MusicState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
@@ -108,7 +118,21 @@ interface Host {
     /** Tiene permiso para salir sola al apagar la pantalla. */
     val lockAllowed: Boolean
     fun allowLock()
-    fun showLock()
+    /** Pide la huella o la clave del celular y sigue solo si es correcta. */
+    fun verify(then: () -> Unit)
+    /** Los dibujos de un paquete o tema. Es lento: se llama fuera de la pantalla. */
+    fun shelf(pack: String, app: AppInfo): IconShelf?
+    /** Le pone un icono a una sola aplicación: [Face.ORIGINAL], vacío para el de siempre, o un dibujo. */
+    fun setIcon(app: AppInfo, art: String)
+    fun setIcon(app: AppInfo, d: android.graphics.drawable.Drawable)
+    fun pickIcon(app: AppInfo)
+    /** Muestra la pantalla de bloqueo, o la hora siempre a la vista. */
+    fun showLock(always: Boolean = false)
+    fun pickLockPhoto()
+    /** Varias fotos para que se turnen en la pantalla de bloqueo. */
+    fun pickLockPhotos()
+    /** Muestra la pregunta de Android para un permiso; la respuesta cambia [app.vidrio.data.Phone.asked]. */
+    fun ask(permission: String)
     fun saveBackup()
     fun loadBackup()
 }
@@ -130,6 +154,7 @@ fun Launcher(
     var sheet by remember { mutableStateOf(startSheet) }
     var searching by remember { mutableStateOf(startSearch) }
     var query by remember { mutableStateOf("") }
+    var where by remember { mutableStateOf(Where.Web) }
     var clean by remember { mutableStateOf(false) }
     val open by animateFloatAsState(if (searching) 1f else 0f, Motion.move(if (searching) Motion.FAST else Motion.QUICK), label = "buscador")
     val veilOff by animateFloatAsState(if (clean) 1f else 0f, Motion.move(if (clean) Motion.QUICK else Motion.FAST), label = "limpio")
@@ -140,28 +165,29 @@ fun Launcher(
 
     /** Saca de las carpetas, del inicio y de la barra lo que ya no está instalado. */
     fun clean(keys: MutableSet<String>) {
-        val kept = Prefs.folders.filter { Homes.at(it.key) >= 0 || it.key in Prefs.dock }.map { f -> f.copy(apps = f.apps.filter { it in keys }) }
+        val kept = Prefs.folders.filter { Homes.at(it.key) >= 0 || it.key in Prefs.dock }.map { f -> f.copy(apps = f.apps.filter { it in keys || Apps.unsure(it) }) }
         if (kept != Prefs.folders) Prefs.saveFolders(kept)
         kept.mapTo(keys) { it.key }
-        Prefs.boards.flatten().filter { it !in keys && !Board.isGap(it) && !Board.isWidget(it) }.forEach(Homes::remove)
+        Prefs.boards.flatten().filter { it !in keys && !Apps.unsure(it) && !Board.isGap(it) && !Board.isWidget(it) }.forEach(Homes::remove)
     }
     LaunchedEffect(apps) {
         if (apps.isEmpty()) return@LaunchedEffect
         // Se completa solo la primera vez o cuando se desinstaló algo que estaba puesto.
         val keys = apps.mapTo(HashSet()) { it.key }
         clean(keys)
+        Prefs.dock.filterTo(keys, Apps::unsure)
         val want = minOf(Prefs.grid.dock, apps.size)
-        if (Prefs.dock.size < want || Prefs.dock.any { it !in keys }) Prefs.saveDock(fill(Prefs.dock, keys, Apps.defaults(apps, Apps.dockGlyphs, count = want + 4), want))
-        if (!Prefs.hasHome) Prefs.saveHome(fill(emptyList(), keys, Apps.defaults(apps, Apps.homeGlyphs, Prefs.dock.toSet()), 10))
+        if (Prefs.dock.size < want || Prefs.dock.any { it !in keys }) Prefs.saveDock(fill(Prefs.dock, keys, Apps.defaults(apps.filter { it.profile == 0L }, Apps.dockGlyphs, count = want + 4), want))
+        if (!Prefs.hasHome) Prefs.saveHome(fill(emptyList(), keys, Apps.defaults(apps.filter { it.profile == 0L }, Apps.homeGlyphs, Prefs.dock.toSet()), 10))
     }
     /** Al agrandar la cuadrícula o la barra, los puestos nuevos se llenan; al achicarla, los iconos quedan guardados. */
     fun setGrid(g: Grid) {
         val before = Prefs.grid
         Prefs.saveGrid(g)
-        val keys = apps.mapTo(HashSet()) { it.key }.apply { Prefs.folders.mapTo(this) { it.key } }
-        if (g.dock > before.dock && Prefs.dock.size < g.dock) Prefs.saveDock(fill(Prefs.dock, keys, Apps.defaults(apps, Apps.dockGlyphs, count = g.dock + 4), g.dock))
+        val keys = apps.mapTo(HashSet()) { it.key }.apply { Prefs.folders.mapTo(this) { it.key }; (Prefs.dock + Prefs.home).filterTo(this, Apps::unsure) }
+        if (g.dock > before.dock && Prefs.dock.size < g.dock) Prefs.saveDock(fill(Prefs.dock, keys, Apps.defaults(apps.filter { it.profile == 0L }, Apps.dockGlyphs, count = g.dock + 4), g.dock))
         val want = homeColumns * homeRows
-        if ((g.columns != before.columns || g.rows != before.rows) && Prefs.home.size < want && Prefs.home.none { Board.isGap(it) || Board.isWidget(it) }) Prefs.saveHome(fill(Prefs.home, keys, Apps.defaults(apps, Apps.homeGlyphs, Prefs.dock.toSet(), want * 2), want))
+        if ((g.columns != before.columns || g.rows != before.rows) && Prefs.home.size < want && Prefs.home.none { Board.isGap(it) || Board.isWidget(it) }) Prefs.saveHome(fill(Prefs.home, keys, Apps.defaults(apps.filter { it.profile == 0L }, Apps.homeGlyphs, Prefs.dock.toSet(), want * 2), want))
     }
     val byKey = remember(apps, Prefs.folders) { val by = apps.associateBy { it.key }; by + Prefs.folders.associate { it.key to it.tile(by) } }
     val seen = remember(apps, Prefs.hidden) { apps.filter { it.key !in Prefs.hidden } }
@@ -181,19 +207,37 @@ fun Launcher(
 
     val title = MusicState.title
     val artist = MusicState.artist
-    val lyrics by produceState(sampleLyrics.orEmpty(), title, artist, MusicState.durationMs) {
-        if (sampleLyrics != null) return@produceState
-        value = emptyList()
-        if (title != null && artist != null) value = Lyrics.find(context, title, artist, MusicState.durationMs)
+    val fix = songFix
+    val lyrics = rememberLyrics(sampleLyrics)
+    val fromTube = MusicState.shared != null || Prefs.youtube && YouTube.isApp(MusicState.current?.pkg)
+    LaunchedEffect(title, artist, MusicState.outsideLong / 1000, fromTube, MusicState.shared?.id, fix.tube) {
+        MusicState.tube = MusicState.shared?.id
+        if (fromTube && MusicState.shared == null && fix.tube.isNotEmpty()) { MusicState.tube = fix.tube; return@LaunchedEffect }
+        if (!fromTube || MusicState.shared != null || title == null || artist == null) return@LaunchedEffect
+        CoverVideo.status = "Buscando"
+        repeat(3) { n ->
+            val found = runCatching { YouTube.find(title, artist, MusicState.outsideLong) }
+            // Al cambiar de video a mitad de la búsqueda, manda el nuevo.
+            coroutineContext.ensureActive()
+            found.onSuccess { MusicState.tube = it; if (it == null) CoverVideo.status = "No apareció en YouTube"; return@LaunchedEffect }
+            CoverVideo.status = CoverVideo.OFFLINE
+            if (n < 2) kotlinx.coroutines.delay(15_000)
+        }
     }
-    val video by produceState<String?>(null, title, artist) {
+    val tube = MusicState.tube?.takeIf { it !in YouTube.failed }
+    val video by produceState<String?>(null, title, artist, fromTube, fix.video, fix.title, fix.artist) {
         value = null
+        if (fromTube) return@produceState
         CoverVideo.status = ""
-        if (sampleLyrics == null && title != null && artist != null) {
+        // Con el nombre escrito a mano, el disco que dice el reproductor ya no es de fiar.
+        val mine = fix.title.isNotEmpty()
+        val name = if (mine) fix.title else title; val by = if (mine) fix.artist else artist; val album = MusicState.album.takeIf { !mine }
+        if (!fix.video) CoverVideo.status = "Lo quitaste para esta canción"
+        else if (sampleLyrics == null && name != null && by != null) {
             CoverVideo.status = "Buscando"
-            value = CoverVideo.find(context, title, artist, MusicState.album)
+            value = CoverVideo.find(context, name, by, album)
             // Apple rechaza a ratos cuando se le pregunta mucho; se insiste mientras siga la misma canción.
-            repeat(3) { if (value == null && CoverVideo.status == CoverVideo.OFFLINE) { kotlinx.coroutines.delay(30_000); value = CoverVideo.find(context, title, artist, MusicState.album) } }
+            repeat(3) { if (value == null && CoverVideo.status == CoverVideo.OFFLINE) { kotlinx.coroutines.delay(30_000); value = CoverVideo.find(context, name, by, album) } }
             if (value != null) CoverVideo.status = "Cargando" else if (CoverVideo.status != CoverVideo.OFFLINE) CoverVideo.status = "Esta canción no tiene"
         }
     }
@@ -209,11 +253,13 @@ fun Launcher(
         Prefs.saveAsked(); sheet = Sheet.MakeHome
     }
 
+    // Con las ocultas protegidas, al salir de Vidrio se cierran para que nadie las encuentre abiertas.
+    LaunchedEffect(resumed) { if (!resumed && Prefs.hideLock && (sheet == Sheet.Hidden || sheet == Sheet.HiddenEdit)) sheet = null }
     LaunchedEffect(entries) { if (entries > 0) scene.playEntry() }
     fun replay() { scope.launch { scene.playEntry() } }
     LaunchedEffect(homePress) {
         if (homePress == 0) return@LaunchedEffect
-        sheet = null; searching = false; query = ""
+        sheet = null; searching = false; query = ""; where = Where.Web
         pager.animateScrollToPage(1 - first, animationSpec = Motion.move(Motion.FAST))
     }
     val at = first + pager.currentPage
@@ -227,27 +273,42 @@ fun Launcher(
     LaunchedEffect(first) { if (pager.currentPage != 1 - first && sheet == Sheet.Home) pager.scrollToPage(1 - first) }
     fun slide(raw: Int) { scope.launch { withFrameNanos { }; pager.animateScrollToPage((raw - first).coerceAtLeast(0), animationSpec = Motion.move(Motion.MEDIUM)) } }
     fun go(p: Int) = slide(if (p == 2) Prefs.boards.size + 1 else p)
-    fun closeSearch() { searching = false; query = "" }
+    fun closeSearch() { searching = false; query = ""; where = Where.Web }
     /** Pone la aplicación donde quepa, empezando por la última página que se vio. */
     fun addHome(a: AppInfo) {
         if (Prefs.locked) return host.say(LOCKED)
         val i = Homes.add(a.key)
         if (i < 0) host.say(CROWDED) else if (i > 0) host.say("${a.label} quedó en la página ${i + 1}.")
     }
-    fun addWidget(w: WidgetPick) {
+    /** Va al inicio, a la pila de otro widget o al deslizamiento de un icono, según [into]. */
+    fun addWidget(w: WidgetPick, into: String) {
         if (Prefs.locked) return host.say(LOCKED)
         sheet = null
-        host.addWidget(w) { k ->
+        host.addWidget(w) done@{ k ->
+            if (Board.isWidget(into)) { Homes.stackOn(into, k); return@done }
             Prefs.saveWidgets(Prefs.widgets + (k to w.span(Homes.cellW, Homes.cellH, homeColumns, Homes.fitPage)))
+            // Se muestra de una vez, para ver cómo quedó.
+            if (into.isNotEmpty()) { Homes.swipe(into, k); sheet = Sheet.Pop(k, w.label); return@done }
             val i = Homes.add(k)
             if (i < 0) { Prefs.saveWidgets(Prefs.widgets - k); host.say(CROWDED) } else slide(i + 1)
         }
     }
-    /** Lo escrito o dictado va directo al navegador. */
-    fun search(text: String) { if (text.isNotBlank()) host.web(text.trim()); closeSearch() }
+    /** Lo escrito o dictado va directo al navegador, o al sitio elegido. */
+    fun search(text: String, to: Where = where) {
+        val t = text.trim()
+        if (t.isNotEmpty()) { Prefs.searched(t); if (to == Where.Web) host.web(t) else if (!Phone.find(context, to, t)) host.say("Este celular no tiene con qué abrir eso.") }
+        closeSearch()
+    }
     fun launchApp(a: AppInfo, r: Rect?) {
         Folders.of(a.key)?.let { sheet = Sheet.FolderOpen(it.id); return }
         Prefs.used(a.key); host.launch(a, r) }
+    /** Lo que hace deslizar hacia arriba sobre un icono; nulo si no tiene nada o si eso ya no está. */
+    fun swipeOf(a: AppInfo): (() -> Unit)? {
+        val to = Prefs.swipes[a.key] ?: return null
+        if (Board.isWidget(to)) return { sheet = Sheet.Pop(to, a.label.ifEmpty { "Carpeta" }) }
+        val b = byKey[to] ?: return null
+        return { launchApp(b, null) }
+    }
     fun hold(s: Sheet) { haptic.performHapticFeedback(HapticFeedbackType.LongPress); sheet = s }
     val focus = LocalFocusManager.current
     val landing = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
@@ -294,6 +355,12 @@ fun Launcher(
         // Al irse una página de antes, se sigue viendo la misma.
         if (gone.isNotEmpty()) pager.requestScrollToPage((at - gone.count { it <= at - 1 } - first).coerceAtLeast(1 - first))
     }
+    // Llegó un video compartido, o se le dio reproducir desde el inicio.
+    LaunchedEffect(MusicState.asked) {
+        if (!MusicState.wanted) return@LaunchedEffect
+        sheet = null; closeSearch()
+        if (Prefs.musicPage) go(0) else { MusicState.wanted = false; host.openPlayer() }
+    }
     LaunchedEffect(Undo.offer, sheet == null) { if (Undo.offer > 0 && sheet == null) { kotlinx.coroutines.delay(6000); Undo.offer = 0 } }
     fun openMusic() { if (Prefs.musicPage) go(0) else host.openPlayer() }
     fun act(a: Act) = when (a) {
@@ -328,7 +395,7 @@ fun Launcher(
                     Box(Modifier.fillMaxSize().background(skin.shade))
                 }
             }
-            if (first == 0 && title != null && Prefs.player != PlayerStyle.BitChord && Prefs.player != PlayerStyle.Card && (MusicState.art != null || video != null)) Box(Modifier.fillMaxSize().graphicsLayer {
+            if (first == 0 && title != null && tube == null && Prefs.player != PlayerStyle.BitChord && Prefs.player != PlayerStyle.Card && (MusicState.art != null || video != null)) Box(Modifier.fillMaxSize().graphicsLayer {
                 val o = -scene.pos()
                 translationX = o * size.width
                 pageMove(o)
@@ -341,15 +408,22 @@ fun Launcher(
             val here = first + n
             Box(Modifier.fillMaxSize().graphicsLayer { pageMove(here - scene.raw()) }) { when (here) {
                 0 -> MusicPage(
-                    scene, lyrics, video.takeIf { onMusic }, resumed && page == 0, clean, status, nav, height,
+                    scene, lyrics, video.takeIf { onMusic }, tube, resumed && page == 0, clean, status, nav, height,
                     { clean = !clean }, { sheet = Sheet.Players }, ::openEq, { hold(Sheet.Equalizer) }, host::musicAccess, host::openPlayer, { hold(Sheet.Music) },
                 )
                 in 1..homes -> HomePage(
-                    scene, here - 1, ::tiles, drag, grip(Spot.Home, here - 1), homePlan.takeIf { drag.page == here - 1 }, { a, w, h -> WidgetView(a, w, h, host) }, lyrics, resumed && at == here, height, status, dockBottom + dockHeight + 30.dp, ::launchApp,
+                    scene, here - 1, ::tiles, drag, grip(Spot.Home, here - 1), homePlan.takeIf { drag.page == here - 1 }, ::swipeOf, { a, w, h -> WidgetStack(a.key, w, h, host, drag.app == null) }, lyrics, resumed && at == here, height, status, dockBottom + dockHeight + 30.dp, ::launchApp,
                     { hold(if (Board.isWidget(it.key)) Sheet.Widget(it.key) else Sheet.Menu(it, Spot.Home)) }, { hold(Sheet.Options) }, { act(Prefs.act(it)) }, { searching = true }, ::openMusic, { hold(Sheet.Music) }, host::musicAccess,
                 )
                 else -> VaultPage(scene, seen, grip(Spot.Drawer), page == 2, status, if (page == 2) maxOf(nav, ime) else nav, { sheet = Sheet.Options }, { hold(Sheet.Menu(it, Spot.Drawer)) }, ::launchApp)
             } }
+        }
+
+        // Se crea al llegar a la página de música y dura hasta que cambie el video.
+        var tubeOn by remember(tube) { mutableStateOf(false) }
+        if (onMusic && tube != null) SideEffect { tubeOn = true }
+        if (tube != null && tubeOn) androidx.compose.runtime.key(tube) {
+            TubeWindow(tube, scene, pager, page == 0, resumed, !searching && sheet == null && drag.app == null, status + 8.dp, dockBottom + dockHeight + 34.dp) { go(0) }
         }
 
         val keyboardUp = maxOf(ime + 10.dp, dockBottom)
@@ -357,13 +431,21 @@ fun Launcher(
         if (searching) Box(Modifier.fillMaxSize().clickable(null, null, onClickLabel = "Cerrar el buscador", onClick = ::closeSearch))
 
         Dock(
-            scene, dock, drag, grip(Spot.Dock), { scene.search() }, searching, query, { query = it }, ::launchApp, { searching = true },
-            { host.voice(::search) },
+            scene, dock, drag, grip(Spot.Dock), ::swipeOf, { scene.search() }, searching, query, where.hint, { query = it }, ::launchApp, { searching = true },
+            { host.voice { search(it) } },
             { search(query) },
             { hold(dock.getOrNull(it)?.let { a -> Sheet.Menu(a, Spot.Dock) } ?: Sheet.Dock) },
             Modifier.align(Alignment.BottomCenter).padding(start = if (skin.dockBare) 19.dp else 14.dp, end = if (skin.dockBare) 19.dp else 14.dp, bottom = if (searching) keyboardUp else dockBottom)
                 .graphicsLayer { translationY = kotlin.math.abs(1f - scene.pos()).coerceAtMost(1f) * (140.dp.toPx() + nav.toPx()) },
         )
+        // Encima de la barra, cerca del pulgar; la lupa sigue mandando lo escrito a internet.
+        if (searching) BoxWithConstraints(Modifier.fillMaxSize()) {
+            FindPanel(
+                scene, seen, query, where, host, { where = it }, { t, w -> search(t, w) }, { a, r -> closeSearch(); launchApp(a, r) }, ::closeSearch,
+                Modifier.align(Alignment.BottomCenter).padding(start = 14.dp, end = 14.dp, bottom = keyboardUp + dockHeight + 10.dp).fillMaxWidth().graphicsLayer { alpha = scene.search(); translationY = (1f - scene.search()) * 24.dp.toPx() },
+                (maxHeight - keyboardUp - dockHeight - status - 18.dp).coerceAtLeast(120.dp),
+            )
+        }
         val undo by animateFloatAsState(if (Undo.offer > 0 && page == 1 && sheet == null && !searching && drag.app == null) 1f else 0f, Motion.move(Motion.FAST), label = "deshacer")
         PageDots(scene, first, Modifier.align(Alignment.BottomCenter).padding(bottom = dockBottom + dockHeight + 12.dp).graphicsLayer { alpha = (1f - kotlin.math.abs(1f - scene.pos()) * 2f).coerceIn(0f, 1f) * (1f - scene.search()) * (1f - undo) })
         if (undo > .01f) Box(
@@ -398,9 +480,11 @@ fun Launcher(
         )
     }
 
-    LaunchedEffect(scene.size, Prefs.wallpaper, skin.melts) {
+    LaunchedEffect(scene.size, Prefs.wallpaper, skin.melts, skin.gray, skin.veil) {
         if (scene.size.width == 0) return@LaunchedEffect
-        scene.walls = withContext(Dispatchers.Default) { Wallpaper.load(context, scene.size.width, scene.size.height, density.density, skin.melts) }
+        val walls = withContext(Dispatchers.Default) { Wallpaper.load(context, scene.size.width, scene.size.height, density.density, skin.melts, gray = skin.gray, veil = skin.veil) }
+        scene.walls = walls
+        wallTint = withContext(Dispatchers.Default) { runCatching { tintOf(walls.soft) }.getOrDefault(Color.White) }
     }
 }
 

@@ -107,7 +107,7 @@ import kotlinx.coroutines.delay
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomePage(
-    scene: Scene, index: Int, tiles: (List<String>) -> List<AppInfo>, drag: Drag, grip: Grip, plan: List<String>?, widget: @Composable (AppInfo, Dp, Dp) -> Unit, lyrics: List<LyricLine>, active: Boolean, height: Dp, top: Dp, bottom: Dp,
+    scene: Scene, index: Int, tiles: (List<String>) -> List<AppInfo>, drag: Drag, grip: Grip, plan: List<String>?, swipe: (AppInfo) -> (() -> Unit)?, widget: @Composable (AppInfo, Dp, Dp) -> Unit, lyrics: List<LyricLine>, active: Boolean, height: Dp, top: Dp, bottom: Dp,
     onApp: (AppInfo, Rect?) -> Unit, onHoldApp: (AppInfo) -> Unit, onHoldEmpty: () -> Unit, onGesture: (Gesture) -> Unit, onSearch: () -> Unit, onMusic: () -> Unit, onHoldMusic: () -> Unit, onAccess: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -150,13 +150,18 @@ fun HomePage(
         blocks.forEachIndexed { i, b -> key(b) { when (b) {
             Block.Gap -> Box(Modifier.weight(1f))
             Block.Clock -> Clock(Modifier.appear(scene, 0, 16f, 0f).padding(
-                start = if (skin.poster) 8.dp else 20.dp, end = 20.dp, top = if (i == 0) (height * .04f).coerceIn(14.dp, 38.dp) else 0.dp, bottom = (height * .03f).coerceIn(14.dp, 26.dp),
+                start = if (skin.clock == ClockAt.Left) 8.dp else 20.dp, end = 20.dp, top = if (i == 0) (height * .04f).coerceIn(14.dp, 38.dp) else 0.dp, bottom = (height * .03f).coerceIn(14.dp, 26.dp),
             ))
             Block.Search -> Row(
                 Modifier.padding(bottom = 14.dp).fillMaxWidth().height(52.dp).appear(scene, 5, 16f, 0f).frost(scene, CircleShape, skin.dockTint).clickable(null, null, onClick = onSearch).padding(horizontal = 18.dp),
                 Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
             ) { Icon(R.drawable.u_buscar, 22.dp); Label("Buscar en internet", 17.sp, weight = FontWeight.Normal) }
-            Block.Music -> MusicCard(scene, lyrics, active, Modifier.padding(top = 4.dp, bottom = if (i < blocks.lastIndex) 14.dp else 0.dp).fillMaxWidth().height(card).appear(scene, 6, 16f, 0f), onMusic, onHoldMusic, onAccess)
+            Block.Music -> {
+                // Si no suena nada no se ve ni ocupa sitio: el fondo queda limpio.
+                val quiet = MusicState.hasAccess && MusicState.title == null
+                val tall by animateDpAsState(if (quiet) 0.dp else card + if (i < blocks.lastIndex) 18.dp else 4.dp, Motion.move(Motion.MEDIUM), label = "música")
+                Box(Modifier.fillMaxWidth().height(tall)) { if (!quiet) MusicCard(scene, lyrics, active, Modifier.padding(top = 4.dp, bottom = if (i < blocks.lastIndex) 14.dp else 0.dp).fillMaxSize().appear(scene, 6, 16f, 0f), onMusic, onHoldMusic, onAccess) }
+            }
             Block.Icons -> {
             val tall by animateDpAsState(row * rows, if (drag.active) Motion.move(Motion.FAST) else snap(), label = "filas")
             BoxWithConstraints(Modifier.fillMaxWidth().height(tall).onGloballyPositioned { drag.gridAt(index, it) }) {
@@ -184,7 +189,7 @@ fun HomePage(
                         }
                     } else {
                         val sharp by produceState<Glyph?>(null, app, p.size) { if (p.size == TileSize.Big.span) value = Apps.sharp(context, app) }
-                        AppCell(app, Modifier.offset(x, y - Head).width(col * p.size.w).ring(drag, app.key).wave(scene, index + 1, p.col, homeColumns).appear(scene, 1 + p.row + p.col, 14f, .22f), w, h, Prefs.names, sharp, onLong = { onHoldApp(app) }, grip = grip, onOpen = onApp)
+                        AppCell(app, Modifier.offset(x, y - Head).width(col * p.size.w).ring(drag, app.key).wave(scene, index + 1, p.col, homeColumns).appear(scene, 1 + p.row + p.col, 14f, .22f), w, h, Prefs.names, sharp, onLong = { onHoldApp(app) }, grip = grip, swipe = swipe(app), onOpen = onApp)
                     }
                 }
             }
@@ -215,8 +220,8 @@ internal fun MusicCard(scene: Scene, words: List<LyricLine>, active: Boolean, mo
         Box(modifier.combinedClickable(null, null, onClickLabel = "Abrir la música", onLongClickLabel = "Cambiar el reproductor", onLongClick = onHold, onClick = open).padding(start = 8.dp, top = 10.dp)) {
             if (title != null && lyrics.isNotEmpty()) LyricsView(lyrics, active, big = true)
             else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Label(if (!MusicState.hasAccess) "Conecta tu música" else title ?: "No hay nada sonando", 27.sp, weight = FontWeight.Bold, spacing = -.02f, lines = 2, lineHeight = 32.sp)
-                Label(if (!MusicState.hasAccess) "Toca aquí para ver la letra" else if (title == null) "Pon una canción y aparece aquí" else MusicState.artist.orEmpty(), 17.sp, color = Dim, lines = 2)
+                Label(title?.takeIf { MusicState.hasAccess } ?: "Conecta tu música", 27.sp, weight = FontWeight.Bold, spacing = -.02f, lines = 2, lineHeight = 32.sp)
+                Label(if (!MusicState.hasAccess) "Toca aquí para ver la letra" else MusicState.artist.orEmpty(), 17.sp, color = Dim, lines = 2)
             }
         }
         return
@@ -227,14 +232,14 @@ internal fun MusicCard(scene: Scene, words: List<LyricLine>, active: Boolean, mo
                 Modifier.fillMaxWidth().clip(shape).background(Color(0x80303032)).border(.8.dp, Line, shape).combinedClickable(null, null, onLongClickLabel = "Cambiar el reproductor", onLongClick = onHold, onClick = open).padding(18.dp, 16.dp),
                 Arrangement.spacedBy(3.dp),
             ) {
-                Label(if (MusicState.hasAccess) "No hay nada sonando" else "Conecta tu música", 17.sp)
-                Label(if (MusicState.hasAccess) "Pon una canción y aparece aquí" else "Toca aquí para ver la carátula y la letra", 14.sp, color = Dim, weight = FontWeight.Normal, lines = 2)
+                Label("Conecta tu música", 17.sp)
+                Label("Toca aquí para ver la carátula y la letra", 14.sp, color = Dim, weight = FontWeight.Normal, lines = 2)
             }
         }
         return
     }
     Box(modifier.clip(shape).background(Color(0xFF1B1B1D)).combinedClickable(null, null, onClickLabel = "Abrir la música", onLongClickLabel = "Cambiar el reproductor", onLongClick = onHold, onClick = onMusic)) {
-        MusicState.art?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        MusicState.art?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, colorFilter = ash) }
         // Más oscuro donde va el texto; con letra, toda la tarjeta.
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(if (lyrics.isEmpty()) 0f else .5f), Color.Black.copy(if (lyrics.isEmpty()) .15f else .5f), Color.Black.copy(.78f)))))
         Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 8.dp, top = if (cardShow == Show.Player) 0.dp else 14.dp, bottom = if (cardShow == Show.Player) 0.dp else 8.dp), Arrangement.Center) {
@@ -270,18 +275,19 @@ private fun Clock(modifier: Modifier) {
     val spanish = remember { Locale.forLanguageTag("es") }
     val face: @Composable () -> Unit = {
         val time = now.format(DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(context)) "H:mm" else "h:mm"))
-        val style = TextStyle(Color.White, if (skin.poster) 72.sp else 64.sp, if (skin.poster) FontWeight.SemiBold else FontWeight.Medium, shadow = Shadow(Color(0x4D000000), blurRadius = 14f), letterSpacing = (-.035).em, lineHeight = 64.sp, fontFeatureSettings = "tnum")
+        val style = TextStyle(skin.ink, skin.hour.sp, skin.heft, fontFamily = skin.face, shadow = Shadow(Color(0x4D000000), blurRadius = 14f), letterSpacing = (-.035).em, lineHeight = (skin.hour * if (skin.face == null) 1f else 1.1f).sp, fontFeatureSettings = "tnum")
         // Cada cifra rueda por separado: solo se mueve la que cambió.
         Row(Modifier.clearAndSetSemantics { contentDescription = time }) {
             time.forEachIndexed { i, c -> key(time.length - i) { Swap(c, dy = 12, base = Motion.VERY_SLOW) { BasicText(it.toString(), style = style) } } }
         }
         val sky = Weather.now?.takeIf { Prefs.city.isNotEmpty() }
-        val date: @Composable () -> Unit = { Label(now.format(DateTimeFormatter.ofPattern(if (skin.poster) "EEEE, d 'de' MMMM" else "EEE, d MMM", spanish)).replace(".", "").let { if (skin.poster) it.replaceFirstChar(Char::uppercase) else it }, if (skin.poster) 20.sp else 19.sp, Modifier, if (skin.poster) FontWeight.Medium else FontWeight.Normal, shadow = true) }
+        val long = skin.clock != ClockAt.Split
+        val date: @Composable () -> Unit = { Label(now.format(DateTimeFormatter.ofPattern(if (long) "EEEE, d 'de' MMMM" else "EEE, d MMM", spanish)).replace(".", "").let { if (long) it.replaceFirstChar(Char::uppercase) else it }, if (long) 20.sp else 19.sp, Modifier, if (long) FontWeight.Medium else FontWeight.Normal, skin.ink, shadow = true) }
         if (sky == null) date()
-        else if (skin.poster) { date(); Label("${sky.degrees}° ${sky.sky}", 20.sp, Modifier.padding(top = 2.dp), FontWeight.Medium, Dim, shadow = true) }
-        else Column(horizontalAlignment = Alignment.End) { Label("${sky.degrees}° ${sky.sky}", 19.sp, Modifier.padding(bottom = 2.dp), FontWeight.Normal, shadow = true); date() }
+        else if (long) { date(); Label("${sky.degrees}° ${sky.sky}", 20.sp, Modifier.padding(top = 2.dp), FontWeight.Medium, skin.ink.copy(.7f), shadow = true) }
+        else Column(horizontalAlignment = Alignment.End) { Label("${sky.degrees}° ${sky.sky}", 19.sp, Modifier.padding(bottom = 2.dp), FontWeight.Normal, skin.ink, shadow = true); date() }
     }
-    if (skin.poster) Column(modifier.fillMaxWidth()) { face() } else Row(modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) { face() }
+    if (skin.clock != ClockAt.Split) Column(modifier.fillMaxWidth(), horizontalAlignment = if (skin.clock == ClockAt.Center) Alignment.CenterHorizontally else Alignment.Start) { face() } else Row(modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) { face() }
 }
 
 /** Letra grande: lo que ya se cantó en blanco y las líneas que siguen cada vez más borrosas. */

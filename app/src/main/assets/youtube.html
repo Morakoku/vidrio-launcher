@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<!-- El alto sale del ancho: Android a veces dice que la página mide cero de alto y el video quedaba en negro. -->
+<style>html, body { margin: 0; background: #000; overflow: hidden } iframe { display: block; border: 0; width: 100vw; height: 56.25vw }</style>
+</head>
+<body>
+<div id="video"></div>
+<script>
+// Reproductor oficial de YouTube. Vidrio avisa con «V» y manda con «go».
+var player, ready = false, captions = @CC@, lang = '@LANG@', chosen = null, tries = 0
+function tell() { if (ready) V.tick(player.getPlayerState(), player.getCurrentTime() || 0, player.getDuration() || 0) }
+/** Los subtítulos los trae un módulo aparte, que YouTube puede cargar solo; por eso se repite cada vez que avisa. */
+function subtitles() {
+  if (!ready) return
+  if (!captions) { chosen = null; tries = 0; player.unloadModule('captions'); return }
+  if (chosen) return
+  player.loadModule('captions')
+  // Los automáticos solo salen si se piden así.
+  var all = player.getOption('captions', 'tracklist', { includeAsr: true }) || []
+  // Y a ratos ni así: entonces vale el que YouTube tenga puesto o el idioma del celular.
+  if (!all.length) { if (++tries > 4) { chosen = (player.getOption('captions', 'track') || {}).languageCode || lang; player.setOption('captions', 'track', { languageCode: chosen }) } return }
+  function by(l) { return all.filter(function (t) { return t.languageCode.split('-')[0] === l })[0] }
+  chosen = (by(lang) || all[0]).languageCode
+  player.setOption('captions', 'track', { languageCode: chosen })
+}
+var go = {
+  play: function () { if (ready) player.playVideo() },
+  pause: function () { if (ready) player.pauseVideo() },
+  seek: function (s) { if (ready) { player.seekTo(s, true); tell() } },
+  captions: function (on) { captions = on; subtitles() }
+}
+function onYouTubeIframeAPIReady() {
+  player = new YT.Player('video', {
+    width: '100%', height: '100%', videoId: '@ID@',
+    playerVars: { start: @START@, controls: 0, playsinline: 1, fs: 0, rel: 0, iv_load_policy: 3, disablekb: 1, hl: lang, origin: location.origin },
+    events: {
+      onReady: function () { ready = true; subtitles(); tell(); setInterval(function () { tell(); if (captions && !chosen) subtitles() }, 500) },
+      onStateChange: function () { subtitles(); tell() },
+      onApiChange: subtitles,
+      onError: function (e) { V.fail(e.data) }
+    }
+  })
+}
+</script>
+<script src="https://www.youtube.com/iframe_api" onerror="V.fail(-1)"></script>
+</body>
+</html>
