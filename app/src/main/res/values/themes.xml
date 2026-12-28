@@ -1,12 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-
-    <style name="Theme.IosLauncherOnAndroid" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowShowWallpaper">true</item>
-        <item name="android:windowIsTranslucent">true</item>
-        <item name="android:windowBackground">#33000000</item>
-        <item name="android:colorBackgroundCacheHint">@null</item>
-        <item name="android:windowTranslucentStatus">false</item>
+    <style name="Theme.Vidrio" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
         <item name="android:windowDisablePreview">true</item>
     </style>
 </resources>

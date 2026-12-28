@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Textos de BitChord, licencia GPL-3.0. -->
+<resources>
+    <string name="bc_instrumental">Instrumental</string>
+    <string name="bc_lyrics_not_available">Letra no disponible</string>
+    <string name="bc_mixing">Mezclando</string>
+    <string name="bc_no_lyrics_for_track">No hay letra para esta canción</string>
+    <string name="bc_open_lyrics">Abrir la letra</string>
+    <string name="bc_pause">Pausar</string>
+    <string name="bc_play">Reproducir</string>
+    <string name="bc_widget_next">Siguiente</string>
+    <string name="bc_widget_previous">Anterior</string>
+    <string-array name="bc_lyrics_intro_lines">
+        <item>Entra el ritmo</item>
+        <item>Empieza la canción</item>
+        <item>Tomando impulso</item>
+        <item>Creando el ambiente</item>
+        <item>Primero el bajo, luego la voz</item>
+        <item>Espera un momento</item>
+        <item>Siente cómo crece</item>
+        <item>Por ahora, solo el ritmo</item>
+        <item>Ya viene el estribillo</item>
+        <item>Deja que respire</item>
+        <item>Entra la voz</item>
+        <item>Suenan las primeras notas</item>
+    </string-array>
+    <string-array name="bc_lyrics_loading_lines">
+        <item>Buscando la letra</item>
+        <item>Encontrando las palabras</item>
+        <item>Buscando los versos</item>
+        <item>Cargando la letra</item>
+        <item>Consultando la letra</item>
+        <item>Buscando en el cancionero</item>
+        <item>Sincronizando la letra</item>
+        <item>Las palabras están en camino</item>
+        <item>Consultando los archivos</item>
+        <item>Buscando las palabras correctas</item>
+        <item>La letra está tomando forma</item>
+        <item>La letra está casi lista</item>
+    </string-array>
+</resources>
